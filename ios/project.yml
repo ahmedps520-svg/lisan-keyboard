@@ -9,8 +9,8 @@ settings:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "1.0"
     CURRENT_PROJECT_VERSION: "1"
-    # Filled in by the build workflow from the repository's settings (see README).
-    LISAN_PROXY_URL: ""
+    # The translation server (worker/). The build workflow passes the repository variable of the same name.
+    LISAN_PROXY_URL: "https://lisan-translate.alfikr.workers.dev"
     LISAN_CLIENT_KEY: ""
 targets:
   Lisan:
