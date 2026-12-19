@@ -1,0 +1,145 @@
+name: iOS app
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'compile = check only · full = build + upload + TestFlight · distribute = publish an uploaded build · status = list builds'
+        type: choice
+        options: [compile, full, distribute, status]
+        default: compile
+      build:
+        description: 'Build number (for mode=distribute)'
+        required: false
+  push:
+    branches: [ main ]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-app
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      REVIEW_FIRST_NAME: ${{ secrets.REVIEW_FIRST_NAME }}
+      REVIEW_LAST_NAME: ${{ secrets.REVIEW_LAST_NAME }}
+      REVIEW_PHONE: ${{ secrets.REVIEW_PHONE }}
+      REVIEW_EMAIL: ${{ secrets.REVIEW_EMAIL }}
+      PRIVACY_URL: ${{ vars.PRIVACY_URL }}
+      LISAN_PROXY_URL: ${{ vars.LISAN_PROXY_URL }}
+      LISAN_CLIENT_KEY: ${{ secrets.LISAN_CLIENT_KEY }}
+      # A push only compiles. Uploading to Apple happens when the repository variable TESTFLIGHT is "on",
+      # or when the workflow is run by hand with mode=full.
+      MODE: ${{ inputs.mode || (vars.TESTFLIGHT == 'on' && 'full' || 'compile') }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: App Store Connect only (status / distribute an uploaded build)
+        if: env.MODE == 'status' || env.MODE == 'distribute'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet 'pyjwt[crypto]' requests
+          if [ "$MODE" = status ]; then "$RUNNER_TEMP/venv/bin/python" .github/scripts/asc.py status
+          else "$RUNNER_TEMP/venv/bin/python" .github/scripts/asc.py distribute "${{ inputs.build }}"; fi
+
+      - name: Use the newest Xcode
+        if: env.MODE == 'full' || env.MODE == 'compile'
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1)
+          sudo xcode-select -s "$XC/Contents/Developer"
+          xcodebuild -version
+          SDK=$(xcrun --sdk iphoneos --show-sdk-version)
+          echo "iOS SDK: $SDK"
+          if [ "${SDK%%.*}" -lt 26 ]; then echo "::error::This runner's newest Xcode has iOS SDK $SDK; Apple requires 26 or later."; exit 1; fi
+
+      - name: Generate Xcode project
+        if: env.MODE == 'full' || env.MODE == 'compile'
+        run: |
+          brew install xcodegen
+          cd ios && xcodegen generate
+
+      - name: Compile check (no signing needed)
+        if: env.MODE == 'full' || env.MODE == 'compile'
+        run: |
+          cd ios
+          set +e
+          xcodebuild -project Lisan.xcodeproj -scheme Lisan -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            LISAN_PROXY_URL="$LISAN_PROXY_URL" LISAN_CLIENT_KEY="$LISAN_CLIENT_KEY" \
+            build > "$RUNNER_TEMP/build.log" 2>&1
+          STATUS=$?
+          set -e
+          grep -E "error:|BUILD (SUCCEEDED|FAILED)" "$RUNNER_TEMP/build.log" | sort -u | head -n 150 || true
+          tail -n 5 "$RUNNER_TEMP/build.log"
+          if [ $STATUS -ne 0 ]; then exit $STATUS; fi
+          echo "### Lisan compiled ✓" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Show compile errors
+        if: failure()
+        run: grep -n -B2 -A6 "error:" "$RUNNER_TEMP/build.log" | head -n 300 || true
+
+      - name: Are the Apple secrets set?
+        id: apple
+        if: env.MODE == 'full'
+        run: |
+          if [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ] && [ -n "$ASC_KEY_P8" ] && [ -n "$APPLE_TEAM_ID" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Add the App Store Connect secrets (see README) to sign and upload to TestFlight." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Prepare App Store Connect (bundle IDs, app record)
+        if: steps.apple.outputs.ready == 'true'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet 'pyjwt[crypto]' requests
+          "$RUNNER_TEMP/venv/bin/python" .github/scripts/asc.py prepare
+
+      - name: Archive, sign and upload to App Store Connect
+        if: steps.apple.outputs.ready == 'true'
+        run: |
+          set -o pipefail
+          BUILD=$(( GITHUB_RUN_NUMBER * 10 + GITHUB_RUN_ATTEMPT ))
+          echo "BUILD=$BUILD" >> "$GITHUB_ENV"
+          KEY="$RUNNER_TEMP/AuthKey_${ASC_KEY_ID}.p8"
+          printf '%s\n' "$ASC_KEY_P8" > "$KEY"
+          AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+          xcodebuild -project ios/Lisan.xcodeproj -scheme Lisan -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/Lisan.xcarchive" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic CURRENT_PROJECT_VERSION="$BUILD" \
+            LISAN_PROXY_URL="$LISAN_PROXY_URL" LISAN_CLIENT_KEY="$LISAN_CLIENT_KEY" \
+            "${AUTH[@]}" archive | tail -n 40
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>${APPLE_TEAM_ID}</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>uploadSymbols</key><true/>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          EOF
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Lisan.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export" \
+            "${AUTH[@]}" | tail -n 40
+          rm -f "$KEY"
+
+      - name: Publish on TestFlight (public link + beta review)
+        if: steps.apple.outputs.ready == 'true'
+        run: '"$RUNNER_TEMP/venv/bin/python" .github/scripts/asc.py distribute "$BUILD"'

@@ -1,0 +1,20 @@
+name = "lisan-translate"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+[vars]
+# claude-opus-5-5 gives the best translations. claude-haiku-5-5 is much faster and far cheaper.
+MODEL = "claude-opus-5-5"
+EFFORT = "low"
+
+# 60 translations per minute per phone connection.
+[[ratelimits]]
+name = "RATE_LIMITER"
+namespace_id = "1001"
+simple = { limit = 60, period = 60 }
+
+# Secrets (set with `npx wrangler secret put NAME`, never written here):
+#   ANTHROPIC_API_KEY  the Anthropic API key
+#   CLIENT_KEY         any long random string; the same value goes in the app build (LISAN_CLIENT_KEY)

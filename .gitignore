@@ -1,0 +1,8 @@
+ios/Lisan.xcodeproj/
+ios/Lisan/Info.plist
+ios/LisanKeyboard/Info.plist
+worker/node_modules/
+worker/.wrangler/
+worker/.dev.vars
+__pycache__/
+.DS_Store
