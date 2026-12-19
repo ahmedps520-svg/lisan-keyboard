@@ -32,20 +32,19 @@ iOS keeps keyboards offline unless the user allows Full Access. Lisan needs it t
 
 ## The translation server (`worker/`)
 
-```bash
-cd worker
-npm install
-npx wrangler login                      # sign in to Cloudflare
-npx wrangler secret put ANTHROPIC_API_KEY
-npx wrangler secret put CLIENT_KEY      # any long random string
-npx wrangler deploy                     # prints https://lisan-translate.<you>.workers.dev
-```
+The easy way, from GitHub:
 
-Then in this GitHub repository → Settings → Secrets and variables → Actions:
-- variable `LISAN_PROXY_URL` = the workers.dev address
-- secret `LISAN_CLIENT_KEY` = the same random string as `CLIENT_KEY`
+1. Add repository secrets (Settings → Secrets and variables → Actions → New repository secret):
+   - `ANTHROPIC_API_KEY`: an API key from console.anthropic.com (paid by usage)
+   - `CLOUDFLARE_API_TOKEN`: a Cloudflare API token made from the "Edit Cloudflare Workers" template
+   - `CLOUDFLARE_ACCOUNT_ID`: shown on the right of the Cloudflare dashboard's Workers page
+   - `LISAN_CLIENT_KEY` (optional): any long random string; the app is built with the same one
+2. Run **Actions → Translation server → Run workflow**, and pick the model.
+3. Set the repository variable `LISAN_PROXY_URL` to the address the run prints.
 
-Model: `MODEL` in `wrangler.toml` is `claude-opus-5-5` (best quality, about half a US cent per translation request). `claude-haiku-5-5` is much faster and roughly 40 times cheaper.
+Or by hand: `cd worker && npm install && npx wrangler login && npx wrangler secret put ANTHROPIC_API_KEY && npx wrangler deploy`.
+
+Model: `claude-opus-5-5` gives the best translations (about half a US cent per translation request). `claude-haiku-5-5` is much faster and roughly 40 times cheaper.
 
 ## Building and TestFlight
 
