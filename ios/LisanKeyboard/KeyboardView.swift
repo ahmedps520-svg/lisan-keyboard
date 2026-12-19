@@ -752,6 +752,6 @@ private struct ReaderPanel: View {
             }
             .padding(.horizontal, 10).padding(.bottom, 8)
         }
-        .onChange(of: model.readerText) { _ in copied = false }
+        .onChange(of: model.readerText) { _, _ in copied = false }
     }
 }

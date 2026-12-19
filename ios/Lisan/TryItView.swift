@@ -66,10 +66,10 @@ struct TryItView: View {
         .navigationTitle("Try it")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
-        .onChange(of: text) { _ in run() }
-        .onChange(of: settings.tone) { _ in run() }
-        .onChange(of: settings.inputCode) { _ in run() }
-        .onChange(of: settings.outputCode) { _ in run() }
+        .onChange(of: text) { _, _ in run() }
+        .onChange(of: settings.tone) { _, _ in run() }
+        .onChange(of: settings.inputCode) { _, _ in run() }
+        .onChange(of: settings.outputCode) { _, _ in run() }
         .onAppear { focused = true }
     }
 
