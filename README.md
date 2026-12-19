@@ -39,8 +39,8 @@ The easy way, from GitHub:
    - `CLOUDFLARE_API_TOKEN`: a Cloudflare API token made from the "Edit Cloudflare Workers" template
    - `CLOUDFLARE_ACCOUNT_ID`: shown on the right of the Cloudflare dashboard's Workers page
    - `LISAN_CLIENT_KEY` (optional): any long random string; the app is built with the same one
-2. Run **Actions → Translation server → Run workflow**, and pick the model.
-3. Set the repository variable `LISAN_PROXY_URL` to the address the run prints.
+2. The server goes online on the next change to `worker/`, or run **Actions → Translation server → Run workflow** and pick the model.
+3. Put the address the run prints into `LISAN_PROXY_URL` in `ios/project.yml` (or the repository variable of the same name).
 
 Or by hand: `cd worker && npm install && npx wrangler login && npx wrangler secret put ANTHROPIC_API_KEY && npx wrangler deploy`.
 
