@@ -3,8 +3,9 @@
 
   asc.py prepare             register the bundle IDs if needed and check that the app record exists
   asc.py status              list the builds on App Store Connect
-  asc.py distribute BUILD    wait for BUILD to finish processing, then publish it on TestFlight:
-                             test info, a "Testers" group with a public link, and Beta App Review.
+  asc.py distribute BUILD    wait for BUILD to finish processing, then publish it on TestFlight: an internal
+                             "My Devices" group with the whole team (no review), and, when a review contact
+                             is set, a "Testers" group with a public link plus Beta App Review.
 
 Credentials come from GitHub Actions secrets:
   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8      App Store Connect API key (Admin role)
@@ -174,8 +175,6 @@ def ensure_beta_info(app_id):
     review = {"notes": REVIEW_NOTES, "demoAccountRequired": False}
     if c:
         review.update(c)
-    else:
-        log("::warning::REVIEW_FIRST_NAME / REVIEW_LAST_NAME / REVIEW_PHONE / REVIEW_EMAIL are not set; Apple's beta review needs a contact.")
     call("PATCH", f"/betaAppReviewDetails/{rid}", {"data": {"type": "betaAppReviewDetails", "id": rid, "attributes": review}})
 
 
@@ -194,6 +193,43 @@ def ensure_group(app_id):
     return g["data"]["id"]
 
 
+def ensure_internal_group(app_id):
+    """An internal TestFlight group: no Apple review, every team member gets each build as soon as it's processed."""
+    d = call("GET", f"/apps/{app_id}/betaGroups?limit=50")
+    for g in d.get("data", []):
+        if g["attributes"].get("isInternalGroup"):
+            return g["id"]
+    g = call("POST", "/betaGroups", {"data": {"type": "betaGroups",
+             "attributes": {"name": "My Devices", "isInternalGroup": True, "hasAccessToAllBuilds": True},
+             "relationships": {"app": {"data": {"type": "apps", "id": app_id}}}}}, ok=(201,), quiet_codes=(409, 422))
+    if not g:
+        log("::warning::Could not create the internal TestFlight group by API; create one called My Devices in App Store Connect → TestFlight.")
+        return None
+    log("Created internal TestFlight group My Devices")
+    return g["data"]["id"]
+
+
+def add_team_to_group(group_id):
+    """Adds every App Store Connect user of the team (the account owner included) as an internal tester."""
+    d = call("GET", "/users?limit=200", quiet_codes=(403,))
+    if not d:
+        log("::warning::The API key can't list team users (it needs the Admin role); add yourself to the internal group in App Store Connect.")
+        return []
+    added = []
+    for u in d.get("data", []):
+        a = u["attributes"]
+        email = a.get("username") or ""
+        if "@" not in email:
+            continue
+        call("POST", "/betaTesters", {"data": {"type": "betaTesters",
+             "attributes": {"email": email, "firstName": a.get("firstName") or "", "lastName": a.get("lastName") or ""},
+             "relationships": {"betaGroups": {"data": [{"type": "betaGroups", "id": group_id}]}}}},
+             ok=(201,), quiet_codes=(409, 422))
+        added.append(email)
+    log(f"Internal testers: {len(added)} team member(s)")
+    return added
+
+
 def distribute(version):
     app_id = find_app() or fail("App record not found — run `prepare` first.")
     build_id = wait_for_build(app_id, version)
@@ -201,20 +237,34 @@ def distribute(version):
     call("POST", "/betaBuildLocalizations", {"data": {"type": "betaBuildLocalizations",
          "attributes": {"locale": "en-US", "whatsNew": "Turn on the Lisan keyboard, then type in English and send in Arabic. Try the tones."},
          "relationships": {"build": {"data": {"type": "builds", "id": build_id}}}}}, ok=(201,), quiet_codes=(409,))
-    group_id = ensure_group(app_id)
-    call("POST", f"/betaGroups/{group_id}/relationships/builds",
-         {"data": [{"type": "builds", "id": build_id}]}, ok=(204,), quiet_codes=(409,))
-    r = call("POST", "/betaAppReviewSubmissions", {"data": {"type": "betaAppReviewSubmissions",
-             "relationships": {"build": {"data": {"type": "builds", "id": build_id}}}}}, ok=(201,), quiet_codes=(409, 422))
-    log("Submitted for Beta App Review" if r else "Build already submitted / approved for beta testing")
-    link = call("GET", f"/betaGroups/{group_id}")["data"]["attributes"].get("publicLink")
-    log(f"PUBLIC TESTFLIGHT LINK: {link}")
+
+    lines = [f"## Lisan — build {version}", ""]
+    internal = ensure_internal_group(app_id)
+    if internal:
+        call("POST", f"/betaGroups/{internal}/relationships/builds",
+             {"data": [{"type": "builds", "id": build_id}]}, ok=(204,), quiet_codes=(409, 422))
+        testers = add_team_to_group(internal)
+        lines += ["**Internal testing (no Apple review):** open the TestFlight app on the iPhone signed in with your "
+                  "App Store Connect Apple ID; Lisan shows up there within a few minutes.",
+                  f"Team members added: {len(testers)}", ""]
+
+    if contact():
+        group_id = ensure_group(app_id)
+        call("POST", f"/betaGroups/{group_id}/relationships/builds",
+             {"data": [{"type": "builds", "id": build_id}]}, ok=(204,), quiet_codes=(409,))
+        r = call("POST", "/betaAppReviewSubmissions", {"data": {"type": "betaAppReviewSubmissions",
+                 "relationships": {"build": {"data": {"type": "builds", "id": build_id}}}}}, ok=(201,), quiet_codes=(409, 422))
+        log("Submitted for Beta App Review" if r else "Build already submitted / approved for beta testing")
+        link = call("GET", f"/betaGroups/{group_id}")["data"]["attributes"].get("publicLink")
+        log(f"PUBLIC TESTFLIGHT LINK: {link}")
+        lines += [f"**Public link (works once Apple approves the beta review):** {link}", ""]
+    else:
+        log("No beta review contact set, so no public link this time (internal testing only).")
+
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a") as f:
-            f.write(f"## Lisan — build {version}\n\nTestFlight link: **{link}**\n\n"
-                    "Open it on the iPhone with the TestFlight app (signed in with the Apple ID you test with). "
-                    "It starts working once Apple approves the beta review, usually within a day.\n")
+            f.write("\n".join(lines) + "\n")
 
 
 if __name__ == "__main__":

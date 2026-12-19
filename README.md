@@ -48,12 +48,14 @@ Model: `claude-haiku-5-5` (the default) is fast and cheap. `claude-opus-5-5` giv
 
 ## Building and TestFlight
 
-A push to `main` only **compiles** the app on a GitHub Mac (no Apple account needed). To sign and upload to TestFlight:
+A push to `main` compiles the app on a GitHub Mac, and also signs and uploads it to TestFlight once the Apple secrets below are set. To set that up:
 
 1. Create the app record in App Store Connect: Apps → + → New App · iOS · name "Lisan – Translate Keyboard" · English (U.S.) · bundle ID `site.mamar.lisan` · SKU `lisan-keyboard`. (The workflow registers the bundle IDs itself on its first run, so the bundle ID appears in the list after one `full` run.)
-2. Add repository secrets: `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` (the App Store Connect API key, the same kind the Alfikr app uses), `APPLE_TEAM_ID`, and the beta review contact `REVIEW_FIRST_NAME`, `REVIEW_LAST_NAME`, `REVIEW_PHONE`, `REVIEW_EMAIL`.
-3. Run **Actions → iOS app → Run workflow → mode = full**. Set the repository variable `TESTFLIGHT` to `on` if every push should upload.
+2. Add repository secrets: `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` (an App Store Connect API key with the Admin role), `APPLE_TEAM_ID`, and `LISAN_CLIENT_KEY` (the same random string as the server's `CLIENT_KEY`).
+3. Push to `main` (or run **Actions → iOS app → Run workflow → mode = full**).
 
-The run summary prints the TestFlight public link. Open it on the iPhone in the TestFlight app signed in with the Apple ID you test with.
+Each build goes to the internal TestFlight group "My Devices", which holds every App Store Connect user of the team, with no Apple review. For a public link that any Apple ID can open, also add `REVIEW_FIRST_NAME`, `REVIEW_LAST_NAME`, `REVIEW_PHONE` and `REVIEW_EMAIL` (the contact for Apple's beta review, which takes about a day).
+
+The run summary says where the build went.
 
 Bundle IDs: app `site.mamar.lisan`, keyboard `site.mamar.lisan.keyboard`, app group `group.site.mamar.lisan`.

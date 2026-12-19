@@ -40,9 +40,9 @@ jobs:
       PRIVACY_URL: ${{ vars.PRIVACY_URL }}
       LISAN_PROXY_URL: ${{ vars.LISAN_PROXY_URL }}
       LISAN_CLIENT_KEY: ${{ secrets.LISAN_CLIENT_KEY }}
-      # A push only compiles. Uploading to Apple happens when the repository variable TESTFLIGHT is "on",
-      # or when the workflow is run by hand with mode=full.
-      MODE: ${{ inputs.mode || (vars.TESTFLIGHT == 'on' && 'full' || 'compile') }}
+      # A push builds, and uploads to TestFlight once the App Store Connect secrets are set
+      # (set the repository variable TESTFLIGHT to "off" to only compile).
+      MODE: ${{ inputs.mode || (vars.TESTFLIGHT == 'off' && 'compile' || 'full') }}
     steps:
       - uses: actions/checkout@v4
 
