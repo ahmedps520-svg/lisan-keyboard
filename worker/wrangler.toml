@@ -5,8 +5,8 @@ compatibility_flags = ["nodejs_compat"]
 workers_dev = true
 
 [vars]
-# claude-opus-5-5 gives the best translations. claude-haiku-5-5 is much faster and far cheaper.
-MODEL = "claude-opus-5-5"
+# claude-haiku-5-5 is fast and cheap. claude-opus-5-5 gives the most natural translations.
+MODEL = "claude-haiku-5-5"
 EFFORT = "low"
 
 # 60 translations per minute per phone connection.

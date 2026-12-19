@@ -44,7 +44,7 @@ The easy way, from GitHub:
 
 Or by hand: `cd worker && npm install && npx wrangler login && npx wrangler secret put ANTHROPIC_API_KEY && npx wrangler deploy`.
 
-Model: `claude-opus-5-5` gives the best translations (about half a US cent per translation request). `claude-haiku-5-5` is much faster and roughly 40 times cheaper.
+Model: `claude-haiku-5-5` (the default) is fast and cheap. `claude-opus-5-5` gives the most natural translations at about 40 times the price (about half a US cent per translation request).
 
 ## Building and TestFlight
 

@@ -48,7 +48,7 @@ export default {
     const url = new URL(request.url);
 
     if (request.method === "GET" && url.pathname === "/health") {
-      return json({ ok: true, model: env.MODEL || "claude-opus-5-5" });
+      return json({ ok: true, model: env.MODEL || "claude-haiku-5-5" });
     }
     if (request.method !== "POST" || url.pathname !== "/translate") {
       return json({ error: "not_found" }, 404);
@@ -81,7 +81,7 @@ export default {
     if (!text.trim() || !from || !to) return json({ error: "missing_fields" }, 400);
     if (text.length > MAX_TEXT) return json({ error: "too_long" }, 413);
 
-    const model = env.MODEL || "claude-opus-5-5";
+    const model = env.MODEL || "claude-haiku-5-5";
     const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
 
     const params = {
@@ -91,6 +91,8 @@ export default {
       system: systemPrompt({ from, to, toHint, tone }),
       messages: [{ role: "user", content: text }],
     };
+    // Haiku answers fastest with thinking off; a keyboard translation needs no long reasoning.
+    if (model.startsWith("claude-haiku-5-5")) params.thinking = { type: "disabled" };
 
     try {
       let response;
