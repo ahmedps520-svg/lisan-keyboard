@@ -49,16 +49,18 @@ final class RealKeyboardTests: XCTestCase {
         try shoot("real-translating")
         expect(field, "‹Hi›")
         tap("Return", in: app)
-        XCUIDevice.shared.orientation = .landscapeLeft
-        sleep(2)
-        try shoot("real-landscape")
+        expect(field, "‹Hi›\n")
     }
 
     func test4WorksInMessages() throws {
         let messages = XCUIApplication(bundleIdentifier: "com.apple.MobileSMS")
         messages.launch()
-        let hello = messages.buttons["Continue"].firstMatch
-        if hello.waitForExistence(timeout: 5) { hello.tap() }
+        // Apple's welcome pages come first on a new iPhone.
+        for _ in 0..<5 {
+            let next = messages.buttons.matching(NSPredicate(format: "label IN {'OK', 'Continue', 'Not Now', 'Done'}")).firstMatch
+            guard next.waitForExistence(timeout: 4) else { break }
+            next.tap()
+        }
         let chat = messages.cells.firstMatch
         try require(chat, "a conversation", in: messages)
         try shoot("messages-list")
@@ -72,6 +74,9 @@ final class RealKeyboardTests: XCTestCase {
         tap("?", in: messages)
         expect(field, "لسا موعدنا الليلة؟")
         try shoot("messages")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(2)
+        try shoot("messages-landscape")
     }
 
     // MARK: Helpers

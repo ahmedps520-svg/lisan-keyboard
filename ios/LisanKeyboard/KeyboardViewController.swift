@@ -3,6 +3,7 @@ import SwiftUI
 
 final class KeyboardViewController: UIInputViewController {
     private var model: KeyboardModel!
+    private var height: NSLayoutConstraint!
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -22,7 +23,7 @@ final class KeyboardViewController: UIInputViewController {
         host.safeAreaRegions = []
         addChild(host)
         view.addSubview(host.view)
-        let height = view.heightAnchor.constraint(equalToConstant: KeyboardMetrics.bar + KeyboardMetrics.keys)
+        height = view.heightAnchor.constraint(equalToConstant: 0)
         height.priority = .init(999)
         NSLayoutConstraint.activate([
             host.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -32,6 +33,8 @@ final class KeyboardViewController: UIInputViewController {
             height,
         ])
         host.didMove(toParent: self)
+        fitHeight()
+        registerForTraitChanges([UITraitVerticalSizeClass.self]) { (self: Self, _: UITraitCollection) in self.fitHeight() }
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -41,6 +44,12 @@ final class KeyboardViewController: UIInputViewController {
         model.settings.markKeyboardSeen(fullAccess: hasFullAccess)
         model.appear()
         matchAppearance()
+        fitHeight()
+    }
+
+    /// Lower keys when the iPhone is on its side, so the message stays in view.
+    private func fitHeight() {
+        height.constant = KeyboardMetrics.bar + (traitCollection.verticalSizeClass == .compact ? KeyboardMetrics.lowKeys : KeyboardMetrics.keys)
     }
 
     override func viewWillLayoutSubviews() {
@@ -64,4 +73,5 @@ final class KeyboardViewController: UIInputViewController {
 enum KeyboardMetrics {
     static let bar: CGFloat = 52
     static let keys: CGFloat = 216
+    static let lowKeys: CGFloat = 160
 }

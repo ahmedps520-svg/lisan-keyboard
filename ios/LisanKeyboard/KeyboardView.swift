@@ -25,7 +25,7 @@ struct KeyboardRootView: View {
                         .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 }
             }
-            .frame(height: KeyboardMetrics.keys)
+            .frame(maxHeight: .infinity)
             // The enlarged letter of a top-row key rises over the bar.
             .zIndex(1)
         }

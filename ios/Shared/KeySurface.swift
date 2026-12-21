@@ -113,9 +113,10 @@ final class KeySurfaceView: UIView {
         super.layoutSubviews()
         guard bounds.size != laidOutSize, bounds.width > 0 else { return }
         laidOutSize = bounds.size
-        let gapX: CGFloat = 6, gapY: CGFloat = 9.5, edge: CGFloat = 3.6
+        let gapX: CGFloat = 6, edge: CGFloat = 3.6
         let unit = (bounds.width - edge * 2) / KeyLayouts.units(layout: state.layout, layer: state.layer)
         let rowHeight = bounds.height / CGFloat(rows.count)
+        let gapY: CGFloat = rowHeight < 46 ? 6 : 9.5
         let scale = max(traitCollection.displayScale, 1)
         let snap = { (v: CGFloat) in (v * scale).rounded() / scale }
         for (r, row) in rows.enumerated() {

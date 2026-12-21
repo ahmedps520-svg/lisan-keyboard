@@ -5,6 +5,10 @@ struct EmojiPanel: View {
     let material: KeyMaterial
     @AppStorage("recentEmoji") private var recent = ""
     @State private var visible: String?
+    @Environment(\.verticalSizeClass) private var verticalSize
+
+    private var isLow: Bool { verticalSize == .compact }
+    private var rowHeight: CGFloat { isLow ? 35 : 38 }
 
     private var groups: [EmojiGroup] {
         let recents = recent.split(separator: " ").map(String.init)
@@ -17,10 +21,10 @@ struct EmojiPanel: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(groups) { group in
-                            LazyHGrid(rows: Array(repeating: GridItem(.fixed(38), spacing: 2), count: 4), spacing: 2) {
+                            LazyHGrid(rows: Array(repeating: GridItem(.fixed(rowHeight), spacing: 2), count: isLow ? 3 : 4), spacing: 2) {
                                 ForEach(group.emoji, id: \.self) { emoji in
                                     Button { use(emoji) } label: {
-                                        Text(emoji).font(.system(size: 29)).frame(width: 42, height: 38)
+                                        Text(emoji).font(.system(size: 29)).frame(width: 42, height: rowHeight)
                                     }
                                     .buttonStyle(Bounce())
                                 }
@@ -32,7 +36,7 @@ struct EmojiPanel: View {
                     .scrollTargetLayout()
                 }
                 .scrollPosition(id: $visible, anchor: .leading)
-                .frame(height: 162)
+                .frame(height: isLow ? 112 : 162)
 
                 HStack(spacing: 0) {
                     Button { model.click(); model.panel = .keys } label: {
