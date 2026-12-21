@@ -26,9 +26,9 @@ final class StoreTests: XCTestCase {
     func testTheShelfShowsAllThreePlans() {
         guard case .ready(let offers) = store.shelf else { return XCTFail("shelf is \(store.shelf)") }
         XCTAssertEqual(offers.map(\.plan), [.monthly, .weekly, .threeDays])
-        XCTAssertTrue(offers[0].price.contains("33.49"), offers[0].price)
-        XCTAssertTrue(offers[1].price.contains("50"), offers[1].price)
-        XCTAssertTrue(offers[2].price.contains("15"), offers[2].price)
+        XCTAssertTrue(offers[0].price.contains("69.99"), offers[0].price)
+        XCTAssertTrue(offers[1].price.contains("17.99"), offers[1].price)
+        XCTAssertTrue(offers[2].price.contains("3.99"), offers[2].price)
     }
 
     func testASubscriptionUnlocksAndARefundLocks() async throws {

@@ -9,7 +9,7 @@ final class Store: ObservableObject {
         let price: String
         var id: Plan { plan }
 
-        /// "33.49 SAR a month"
+        /// "69.99 SAR a month"
         var priceAndPeriod: String {
             switch plan {
             case .monthly: return "\(price) a month"
@@ -43,7 +43,7 @@ final class Store: ObservableObject {
     func loadOffers() async {
         #if DEBUG
         if Samples.on {
-            shelf = .ready([Offer(plan: .monthly, price: "33.49 SAR"), Offer(plan: .weekly, price: "50 SAR"), Offer(plan: .threeDays, price: "15 SAR")])
+            shelf = .ready([Offer(plan: .monthly, price: "69.99 SAR"), Offer(plan: .weekly, price: "17.99 SAR"), Offer(plan: .threeDays, price: "3.99 SAR")])
             return
         }
         #endif

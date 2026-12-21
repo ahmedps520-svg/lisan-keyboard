@@ -2,7 +2,7 @@
   "identifier" : "7C1D2A60",
   "nonRenewingSubscriptions" : [
     {
-      "displayPrice" : "15",
+      "displayPrice" : "3.99",
       "familyShareable" : false,
       "internalID" : "6850109083",
       "localizations" : [ { "description" : "Try AI translation for 3 days, small total", "displayName" : "3-Day Pass", "locale" : "en_US" } ],
@@ -22,7 +22,7 @@
         {
           "adHocOffers" : [ ],
           "codeOffers" : [ ],
-          "displayPrice" : "33.49",
+          "displayPrice" : "69.99",
           "familyShareable" : false,
           "groupNumber" : 1,
           "internalID" : "6850108901",
@@ -37,7 +37,7 @@
         {
           "adHocOffers" : [ ],
           "codeOffers" : [ ],
-          "displayPrice" : "50",
+          "displayPrice" : "17.99",
           "familyShareable" : false,
           "groupNumber" : 1,
           "internalID" : "6850108906",
