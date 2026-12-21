@@ -6,13 +6,15 @@ An iPhone keyboard that translates while you type. Pick the language you type in
 
 | Folder | What it is |
 |---|---|
-| `ios/Lisan/` | The app you open: setup, languages, tones, themes, a "Try it" screen, privacy page |
+| `ios/Lisan/` | The app you open: setup, the keyboard to try, languages, tones, key styles, plans |
 | `ios/LisanKeyboard/` | The keyboard itself (a keyboard extension) |
-| `ios/Shared/` | Code both use: languages, tones, themes, settings, the translator |
+| `ios/Shared/` | Code both use: key layouts, the key surface, languages, tones, key styles, settings, plans, the translator |
 | `ios/project.yml` | The Xcode project, described for XcodeGen (no hand-edited `.pbxproj`) |
 | `worker/` | The translation server, a Cloudflare Worker that holds the AI key |
 | `.github/workflows/ios.yml` | Builds the app on a GitHub Mac and, when switched on, uploads it to TestFlight |
-| `docs/privacy.html` | Privacy policy for the App Store listing |
+| `ios/Tests/`, `.github/workflows/preview.yml` | Tests the keyboard in the simulator and photographs every screen, on every branch but `main` |
+| `docs/` | Terms, privacy policy and help page (GitHub Pages) |
+| `design/icon.html` | The app icon's source |
 
 ## How translation works
 
@@ -25,6 +27,18 @@ An iPhone keyboard that translates while you type. Pick the language you type in
 **Backup engine:** Apple's on-device translation (iOS 26+) is used when there's no connection, when Full Access is off, or when "On-device only" is picked. It's free and private, but has no tones.
 
 **Both directions:** swap the languages with the arrows, and use the reader button (top right of the keyboard) to translate a message someone sent you after copying it.
+
+## Plans
+
+Typing is free; translating needs a plan, because Anthropic charges for every translation.
+
+| Plan | Product ID | Allowance |
+|---|---|---|
+| Monthly | `site.mamar.lisan.monthly` | US$0.30 of AI use a day |
+| Weekly | `site.mamar.lisan.weekly` | US$0.30 of AI use a day |
+| 3-Day Pass (one payment) | `site.mamar.lisan.pass3d` | US$0.02 in total |
+
+The app sends Apple's signed transaction with each request. The server checks Apple's signature, then a Durable Object (`worker/src/meter.js`) reserves the most the translation could cost before asking Claude and settles the real cost after, so an allowance can't be overspent. Days start at midnight in Riyadh. App Store Server Notifications (`/apple/notifications`) report renewals and refunds. TestFlight and App Review purchases are free, so together they share US$1 a day.
 
 ## Why Full Access
 
@@ -43,6 +57,8 @@ The easy way, from GitHub:
 3. Put the address the run prints into `LISAN_PROXY_URL` in `ios/project.yml` (or the repository variable of the same name).
 
 Or by hand: `cd worker && npm install && npx wrangler login && npx wrangler secret put ANTHROPIC_API_KEY && npx wrangler deploy`.
+
+Test it with `cd worker && npm test` (needs openssl).
 
 Model: `claude-haiku-5-5` (the default) is fast and cheap. `claude-opus-5-5` gives the most natural translations at about 40 times the price (about half a US cent per translation request).
 

@@ -17,18 +17,6 @@ enum Tone: String, CaseIterable, Identifiable, Codable {
         }
     }
 
-    var symbol: String {
-        switch self {
-        case .natural: return "sparkles"
-        case .casual: return "bubble.left.and.bubble.right"
-        case .friendly: return "face.smiling"
-        case .formal: return "building.columns"
-        case .professional: return "briefcase"
-        case .playful: return "party.popper"
-        case .warm: return "heart"
-        }
-    }
-
     var subtitle: String {
         switch self {
         case .natural: return "Sounds like you, just in another language"

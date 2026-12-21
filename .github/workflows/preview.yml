@@ -17,7 +17,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Two runners side by side: one tests the keyboard, the other photographs the app.
   preview:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [keyboard, app]
+    name: ${{ matrix.part }}
     runs-on: macos-15
     timeout-minutes: 40
     steps:
@@ -44,29 +50,33 @@ jobs:
           echo "SHOTS=$PWD/shots" >> "$GITHUB_ENV"
           (xcrun simctl boot "$UDID" && xcrun simctl bootstatus "$UDID" -b) > boot.log 2>&1 &
 
-      - name: Build and test
+      - name: Test and photograph the keyboard
+        if: matrix.part == 'keyboard'
         run: |
           cd ios && xcodegen generate
           set +e
-          TEST_RUNNER_SHOTS="$SHOTS" xcodebuild test -project Lisan.xcodeproj -scheme Lisan -configuration Debug \
-            -destination "id=$UDID" -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/test.log" 2>&1
+          TEST_RUNNER_SHOTS="$SHOTS" xcodebuild test -parallel-testing-enabled NO -project Lisan.xcodeproj -scheme Lisan -configuration Debug \
+            -destination "id=$UDID" -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO ENABLE_DEBUG_DYLIB=NO > "$RUNNER_TEMP/test.log" 2>&1
           STATUS=$?
           grep -E "error:|\.swift:[0-9]+:[0-9]+: warning:|Test Case .*(passed|failed)|TEST (SUCCEEDED|FAILED)|BUILD FAILED" "$RUNNER_TEMP/test.log" | sed 's|/Users/runner/work/[^ ]*/ios/||' | sort -u | head -n 150
           [ $STATUS -eq 0 ] || tail -n 30 "$RUNNER_TEMP/test.log"
           exit $STATUS
 
       - name: Photograph the app
-        if: success() || failure()
+        if: matrix.part == 'app'
         run: |
+          (cd ios && xcodegen generate)
+          xcodebuild build -project ios/Lisan.xcodeproj -scheme Lisan -configuration Debug -destination "id=$UDID" \
+            -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO ENABLE_DEBUG_DYLIB=NO > "$RUNNER_TEMP/build.log" 2>&1 || { grep -E "error:" "$RUNNER_TEMP/build.log" | sort -u | head -n 60; exit 1; }
           APP="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Lisan.app"
-          [ -d "$APP" ] || exit 0
+          xcrun simctl bootstatus "$UDID" -b > /dev/null
           xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
           xcrun simctl install "$UDID" "$APP"
           for LOOK in light dark; do
             xcrun simctl ui "$UDID" appearance $LOOK
             for SCREEN in welcome deck locked paywall settings setup input; do
               xcrun simctl launch --terminate-running-process "$UDID" site.mamar.lisan -demo $SCREEN > /dev/null
-              sleep 4
+              sleep 3
               xcrun simctl io "$UDID" screenshot "$SHOTS/app-$SCREEN-$LOOK.png" 2> /dev/null
             done
           done
@@ -74,5 +84,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success() || failure()
         with:
-          name: shots
+          name: shots-${{ matrix.part }}
           path: shots
