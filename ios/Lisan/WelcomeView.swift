@@ -127,6 +127,7 @@ struct SetupView: View {
                     step(3, "Hold the globe key and choose Lisan", "Try it here:", done: isOn && settings.keyboardEverOpened)
                     Well {
                         TextField("Type something", text: $practice, axis: .vertical).padding(16).frame(minHeight: 54)
+                            .accessibilityIdentifier("practice")
                     }
                     Link("What Full Access means and what Lisan sends", destination: LisanConfig.privacy)
                         .font(.subheadline.weight(.medium))

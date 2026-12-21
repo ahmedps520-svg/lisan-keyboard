@@ -89,20 +89,14 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual COMPILER_INDEX_STORE_ENABLE=NO > "$RUNNER_TEMP/real.log" 2>&1; STATUS=$?
             grep -E "error:|Test Case .*(passed|failed)|TEST .*(SUCCEEDED|FAILED)" "$RUNNER_TEMP/real.log" | sort -u | cut -c1-6000 | head -n 60; return $STATUS; }
           export TEST_RUNNER_SHOTS="$SHOTS"
-          run build-for-testing
+          run build-for-testing || exit 1
           xcrun simctl bootstatus "$UDID" -b > /dev/null
           xcrun simctl install "$UDID" "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Lisan.app"
           xcrun simctl spawn "$UDID" defaults write -g AppleKeyboards -array site.mamar.lisan.keyboard "en_US@sw=QWERTY;hw=Automatic"
           xcrun simctl spawn "$UDID" defaults write -g AppleKeyboardsExpanded -int 1
-          restart() { xcrun simctl shutdown "$UDID"; xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b > /dev/null; }
-          restart
-          FAILED=0
-          run test-without-building -only-testing:LisanUITests/RealKeyboardTests/testWithoutFullAccessItTypes || FAILED=1
-          TCC="$HOME/Library/Developer/CoreSimulator/Devices/$UDID/data/Library/TCC/TCC.db"
-          sqlite3 "$TCC" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, flags) VALUES ('kTCCServiceKeyboardNetwork', 'site.mamar.lisan.keyboard', 0, 2, 2, 1, 0);" || sqlite3 "$TCC" .schema
-          restart
-          run test-without-building -only-testing:LisanUITests/RealKeyboardTests/testWithFullAccessItTranslates || FAILED=1
-          exit $FAILED
+          xcrun simctl shutdown "$UDID"; xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b > /dev/null
+          xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
+          run test-without-building
 
       - uses: actions/upload-artifact@v4
         if: success() || failure()
