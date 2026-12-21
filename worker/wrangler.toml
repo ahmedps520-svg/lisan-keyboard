@@ -9,11 +9,20 @@ workers_dev = true
 MODEL = "claude-haiku-5-5"
 EFFORT = "low"
 
-# 60 translations per minute per phone connection.
+# 120 requests per minute per purchase. Live translation sends one at almost every word.
 [[ratelimits]]
 name = "RATE_LIMITER"
 namespace_id = "1001"
-simple = { limit = 60, period = 60 }
+simple = { limit = 120, period = 60 }
+
+# Remembers each purchase's end date and AI spending (src/meter.js).
+[[durable_objects.bindings]]
+name = "METER"
+class_name = "Meter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Meter"]
 
 # Secrets (set with `npx wrangler secret put NAME`, never written here):
 #   ANTHROPIC_API_KEY  the Anthropic API key

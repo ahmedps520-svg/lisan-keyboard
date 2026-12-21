@@ -4,10 +4,12 @@
   "type": "module",
   "scripts": {
     "deploy": "wrangler deploy",
-    "dev": "wrangler dev"
+    "dev": "wrangler dev",
+    "test": "node --test --test-timeout=50000 test/server.test.mjs"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.23.0"
+    "@anthropic-ai/sdk": "^1.23.0",
+    "@apple/app-store-server-library": "^4.0.0"
   },
   "devDependencies": {
     "wrangler": "^4.176.0"
