@@ -14,7 +14,6 @@ An iPhone keyboard that translates while you type. Pick the language you type in
 | `.github/workflows/ios.yml` | Builds the app on a GitHub Mac and, when switched on, uploads it to TestFlight |
 | `ios/Tests/`, `.github/workflows/preview.yml` | Tests the keyboard in the simulator and photographs every screen, on every branch but `main` |
 | `docs/` | Terms, privacy policy and help page (GitHub Pages) |
-| `design/icon.html` | The app icon's source |
 
 ## How translation works
 
