@@ -19,7 +19,7 @@ enum Tone: String, CaseIterable, Identifiable, Codable {
 
     var subtitle: String {
         switch self {
-        case .natural: return "Sounds like you, just in another language"
+        case .natural: return "The way you would say it"
         case .casual: return "Relaxed, like texting a friend"
         case .friendly: return "Kind and upbeat"
         case .formal: return "Polite and respectful"

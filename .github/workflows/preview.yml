@@ -17,12 +17,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Two runners side by side: one tests the keyboard, the other photographs the app.
+  # Three runners side by side: the keyboard's own tests, pictures of the app, and Lisan as the iPhone's real keyboard.
   preview:
     strategy:
       fail-fast: false
       matrix:
-        part: [keyboard, app]
+        part: [keyboard, app, real]
     name: ${{ matrix.part }}
     runs-on: macos-15
     timeout-minutes: 40
@@ -80,6 +80,29 @@ jobs:
               xcrun simctl io "$UDID" screenshot "$SHOTS/app-$SCREEN-$LOOK.png" 2> /dev/null
             done
           done
+
+      - name: Use Lisan as the real keyboard
+        if: matrix.part == 'real'
+        run: |
+          (cd ios && xcodegen generate)
+          run() { xcodebuild "$@" -project ios/Lisan.xcodeproj -scheme LisanUITests -configuration Debug -destination "id=$UDID" -parallel-testing-enabled NO \
+            -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual COMPILER_INDEX_STORE_ENABLE=NO > "$RUNNER_TEMP/real.log" 2>&1; STATUS=$?
+            grep -E "error:|Test Case .*(passed|failed)|TEST .*(SUCCEEDED|FAILED)" "$RUNNER_TEMP/real.log" | sort -u | cut -c1-6000 | head -n 60; return $STATUS; }
+          export TEST_RUNNER_SHOTS="$SHOTS"
+          run build-for-testing
+          xcrun simctl bootstatus "$UDID" -b > /dev/null
+          xcrun simctl install "$UDID" "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Lisan.app"
+          xcrun simctl spawn "$UDID" defaults write -g AppleKeyboards -array site.mamar.lisan.keyboard "en_US@sw=QWERTY;hw=Automatic"
+          xcrun simctl spawn "$UDID" defaults write -g AppleKeyboardsExpanded -int 1
+          restart() { xcrun simctl shutdown "$UDID"; xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b > /dev/null; }
+          restart
+          FAILED=0
+          run test-without-building -only-testing:LisanUITests/RealKeyboardTests/testWithoutFullAccessItTypes || FAILED=1
+          TCC="$HOME/Library/Developer/CoreSimulator/Devices/$UDID/data/Library/TCC/TCC.db"
+          sqlite3 "$TCC" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, flags) VALUES ('kTCCServiceKeyboardNetwork', 'site.mamar.lisan.keyboard', 0, 2, 2, 1, 0);" || sqlite3 "$TCC" .schema
+          restart
+          run test-without-building -only-testing:LisanUITests/RealKeyboardTests/testWithFullAccessItTranslates || FAILED=1
+          exit $FAILED
 
       - uses: actions/upload-artifact@v4
         if: success() || failure()

@@ -109,3 +109,17 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: site.mamar.lisan.tests
         GENERATE_INFOPLIST_FILE: YES
+
+  # Types on Lisan as the iPhone's real keyboard (preview.yml switches it on in the simulator).
+  LisanUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: Lisan
+    scheme:
+      testTargets: [LisanUITests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: site.mamar.lisan.uitests
+        GENERATE_INFOPLIST_FILE: YES

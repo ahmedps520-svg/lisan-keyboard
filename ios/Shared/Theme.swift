@@ -43,7 +43,7 @@ enum Materials {
     /// Follows the light or dark look of the app you're typing in.
     static let system: KeyMaterial = {
         let cap = CapColors(top: UIColor(light: 0xFFFFFF, dark: 0x4D4D4F), bottom: UIColor(light: 0xF8F8F9, dark: 0x424244),
-                            side: UIColor(light: 0xA9ACB3, dark: 0x111112), legend: UIColor(light: 0x0E0E10, dark: 0xFFFFFF))
+                            side: UIColor(light: 0xABAEB6, dark: 0x2E2E30), legend: UIColor(light: 0x0E0E10, dark: 0xFFFFFF))
         return KeyMaterial(id: "system", name: "iPhone", key: cap, modifier: cap, accent: .signal)
     }()
 
@@ -53,17 +53,17 @@ enum Materials {
         accent: CapColors(0xCB4024, 0xB9341A, side: 0x741C0A, legend: 0xFFF6EC))
 
     static let oud = KeyMaterial(id: "oud", name: "Oud",
-        key: CapColors(0x65402C, 0x513020, side: 0x1F0F07, legend: 0xF8E9D4),
-        modifier: CapColors(0x43281A, 0x361E12, side: 0x150904, legend: 0xF8E9D4),
+        key: CapColors(0x65402C, 0x513020, side: 0x351C10, legend: 0xF8E9D4),
+        modifier: CapColors(0x43281A, 0x361E12, side: 0x23120A, legend: 0xF8E9D4),
         accent: CapColors(0xE9B057, 0xD99A3B, side: 0x7E5415, legend: 0x2A1708))
 
     static let redSea = KeyMaterial(id: "redsea", name: "Red Sea",
-        key: CapColors(0x23677A, 0x195265, side: 0x07232D, legend: 0xEDF8F7),
-        modifier: CapColors(0x164656, 0x103948, side: 0x051920, legend: 0xEDF8F7),
+        key: CapColors(0x23677A, 0x195265, side: 0x0D3643, legend: 0xEDF8F7),
+        modifier: CapColors(0x164656, 0x103948, side: 0x09252F, legend: 0xEDF8F7),
         accent: CapColors(0xFF8767, 0xF66E4B, side: 0x9A3418, legend: 0x2B0E05))
 
     static let signal = KeyMaterial(id: "signal", name: "Signal",
-        key: CapColors(0x35363A, 0x292A2D, side: 0x0B0B0C, legend: 0xF5F5F2),
+        key: CapColors(0x35363A, 0x292A2D, side: 0x18181A, legend: 0xF5F5F2),
         modifier: .signal,
         accent: CapColors(0xF5F5F2, 0xE4E4E0, side: 0x8D8D88, legend: 0x1A1A1C))
 

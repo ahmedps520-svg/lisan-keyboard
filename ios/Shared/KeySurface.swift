@@ -323,7 +323,7 @@ private extension KeyDef {
 // MARK: - One key
 
 final class KeyCapView: UIView {
-    static let travel: CGFloat = 2.5
+    static let travel: CGFloat = 4
     static let radius: CGFloat = 8.5
 
     let key: KeyDef
@@ -350,9 +350,9 @@ final class KeyCapView: UIView {
             l.cornerCurve = .continuous
         }
         layer.shadowColor = UIColor.black.cgColor
-        layer.shadowOpacity = 0.22
-        layer.shadowRadius = 1.5
-        layer.shadowOffset = CGSize(width: 0, height: 1.5)
+        layer.shadowOpacity = 0.35
+        layer.shadowRadius = 2
+        layer.shadowOffset = CGSize(width: 0, height: 2)
         face.layer.borderWidth = 0.5
         legend.textAlignment = .center
         legend.adjustsFontSizeToFitWidth = true
@@ -433,7 +433,7 @@ final class KeyCapView: UIView {
         face.gradient.colors = [colors.top, colors.bottom].map { $0.resolvedColor(with: traits).cgColor }
         face.layer.borderColor = UIColor.white.withAlphaComponent(traits.userInterfaceStyle == .dark ? 0.10 : 0.5).cgColor
         legend.text = text
-        legend.font = .systemFont(ofSize: size, weight: isLetter ? .regular : .medium)
+        legend.font = .systemFont(ofSize: size, weight: isLetter && !arabic ? .regular : .medium)
         legend.textColor = colors.legend
         icon.image = symbol.flatMap { UIImage(systemName: $0, withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .medium)) }
         icon.tintColor = colors.legend

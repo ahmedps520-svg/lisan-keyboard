@@ -198,17 +198,19 @@ final class KeyboardTests: XCTestCase {
     func testPictures() async throws {
         guard let folder = ProcessInfo.processInfo.environment["SHOTS"] else { throw XCTSkip("no folder for pictures") }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
-        let size = CGSize(width: 402, height: 268 + 20)
+        let size = CGSize(width: 402, height: 268 + 12)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(origin: CGPoint(x: 0, y: 200), size: size)
         window.isHidden = false
 
         func shoot(_ name: String, dark: Bool = true, prepare: (KeySurfaceView) -> Void = { _ in }) async throws {
             let root = KeyboardRootView(model: model, settings: model.settings, passes: .shared)
-                .padding(.top, 14).padding(.bottom, 6)
+                .padding(.vertical, 6)
                 .background(dark ? Color(white: 0.13) : Color(red: 0.82, green: 0.83, blue: 0.86))
             window.overrideUserInterfaceStyle = dark ? .dark : .light
-            window.rootViewController = UIHostingController(rootView: root)
+            let host = UIHostingController(rootView: root)
+            host.safeAreaRegions = []
+            window.rootViewController = host
             window.layoutIfNeeded()
             try await Task.sleep(for: .milliseconds(500))
             if let keys = surface(in: window) { prepare(keys) }

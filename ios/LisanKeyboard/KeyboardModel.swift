@@ -51,9 +51,9 @@ final class KeyboardModel: ObservableObject {
     private var lastSpaceTap = Date.distantPast
     private let feedback = UIImpactFeedbackGenerator(style: .light)
 
-    init(settings: LisanSettings, passes: PassStore = .shared) {
+    init(settings: LisanSettings, passes: PassStore? = nil) {
         self.settings = settings
-        self.passes = passes
+        self.passes = passes ?? .shared
     }
 
     var layout: KeyLayout { settings.input.layout ?? .latin }
