@@ -100,6 +100,10 @@ targets:
     platform: iOS
     sources:
       - path: Tests
+        excludes: ["*.storekit"]
+      - path: Tests/Plans.storekit
+        buildPhase: resources
+      - path: Lisan/Store.swift
       - path: LisanKeyboard
         excludes: ["*.plist", "*.entitlements"]
       - path: Shared

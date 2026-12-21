@@ -1,0 +1,56 @@
+{
+  "identifier" : "7C1D2A60",
+  "nonRenewingSubscriptions" : [
+    {
+      "displayPrice" : "15",
+      "familyShareable" : false,
+      "internalID" : "6850109083",
+      "localizations" : [ { "description" : "Try AI translation for 3 days, small total", "displayName" : "3-Day Pass", "locale" : "en_US" } ],
+      "productID" : "site.mamar.lisan.pass3d",
+      "referenceName" : "Lisan 3-Day Pass",
+      "type" : "NonRenewingSubscription"
+    }
+  ],
+  "products" : [ ],
+  "settings" : { "_locale" : "en_US", "_storefront" : "SAU" },
+  "subscriptionGroups" : [
+    {
+      "id" : "21500001",
+      "localizations" : [ ],
+      "name" : "Lisan Translation",
+      "subscriptions" : [
+        {
+          "adHocOffers" : [ ],
+          "codeOffers" : [ ],
+          "displayPrice" : "33.49",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "6850108901",
+          "introductoryOffer" : null,
+          "localizations" : [ { "description" : "AI translation as you type, daily limit", "displayName" : "Monthly", "locale" : "en_US" } ],
+          "productID" : "site.mamar.lisan.monthly",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "Lisan Monthly",
+          "subscriptionGroupID" : "21500001",
+          "type" : "RecurringSubscription"
+        },
+        {
+          "adHocOffers" : [ ],
+          "codeOffers" : [ ],
+          "displayPrice" : "50",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "6850108906",
+          "introductoryOffer" : null,
+          "localizations" : [ { "description" : "AI translation as you type, daily limit", "displayName" : "Weekly", "locale" : "en_US" } ],
+          "productID" : "site.mamar.lisan.weekly",
+          "recurringSubscriptionPeriod" : "P1W",
+          "referenceName" : "Lisan Weekly",
+          "subscriptionGroupID" : "21500001",
+          "type" : "RecurringSubscription"
+        }
+      ]
+    }
+  ],
+  "version" : { "major" : 4, "minor" : 0 }
+}

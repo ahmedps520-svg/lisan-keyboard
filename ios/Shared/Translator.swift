@@ -207,6 +207,8 @@ enum Samples {
         PassStore.shared.adopt(pass)
     }
 
+    @MainActor static func stop() { AppGroup.defaults.set(false, forKey: key) }
+
     static let pass = Pass(signed: "sample", product: Plan.monthly.rawValue, endsAt: .now + 20 * 86_400, used: 0.35, checkedAt: .now)
 
     private static let known: [String: String] = [

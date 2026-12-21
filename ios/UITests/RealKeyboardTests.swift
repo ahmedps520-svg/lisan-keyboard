@@ -24,6 +24,12 @@ final class RealKeyboardTests: XCTestCase {
     func test2FullAccessIsWhereTheAppSaysItIs() throws {
         app.buttons["Open Settings"].tap()
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        // On an iPhone this opens Lisan's own page. The simulator can stop at the front page; from there it's Apps › Lisan.
+        if !key("Keyboards", in: settings).waitForExistence(timeout: 6) {
+            try find("Apps", in: settings).tap()
+            try find("Lisan", in: settings).tap()
+        }
+        try shoot("settings-lisan")
         try find("Keyboards", in: settings).tap()
         let access = settings.switches["Allow Full Access"].firstMatch
         try require(access, "the Full Access switch", in: settings)
@@ -81,7 +87,7 @@ final class RealKeyboardTests: XCTestCase {
 
     private func find(_ label: String, in place: XCUIApplication) throws -> XCUIElement {
         let element = key(label, in: place)
-        for _ in 0..<4 where !element.waitForExistence(timeout: 4) { place.swipeUp() }
+        for _ in 0..<6 where !(element.waitForExistence(timeout: 2) && element.isHittable) { place.swipeUp() }
         try require(element, label, in: place)
         return element
     }
