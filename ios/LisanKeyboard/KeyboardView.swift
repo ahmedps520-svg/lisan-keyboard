@@ -4,584 +4,248 @@ import UIKit
 struct KeyboardRootView: View {
     @ObservedObject var model: KeyboardModel
     @ObservedObject var settings: LisanSettings
-
-    private var theme: KeyboardTheme { settings.theme }
+    @ObservedObject var passes: PassStore
+    var configureGlobe: ((UIButton) -> Void)?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        ZStack {
-            theme.backgroundGradient.ignoresSafeArea()
-            VStack(spacing: 0) {
-                ToolbarRow(model: model, settings: settings)
-                    .frame(height: KeyboardMetrics.toolbarHeight)
-                ComposerCard(model: model, settings: settings)
-                    .frame(height: KeyboardMetrics.composerHeight)
-                ZStack {
-                    switch model.panel {
-                    case .keys:
-                        KeysArea(model: model, settings: settings)
-                    case .inputLanguages:
-                        LanguagePanel(model: model, settings: settings, choosingInput: true)
-                    case .outputLanguages:
-                        LanguagePanel(model: model, settings: settings, choosingInput: false)
-                    case .tones:
-                        TonePanel(model: model, settings: settings)
-                    case .reader:
-                        ReaderPanel(model: model, settings: settings)
-                    }
+        let showsKeys = model.panel == .keys
+        VStack(spacing: 0) {
+            MessageBar(model: model, settings: settings)
+                .frame(height: KeyboardMetrics.bar)
+            ZStack {
+                KeySurface(state: model.keys, onAction: model.press, onTouchDown: model.click,
+                           onCursor: model.moveCursor, configureGlobe: configureGlobe)
+                    .opacity(showsKeys ? 1 : 0)
+                    .offset(y: showsKeys || reduceMotion ? 0 : 24)
+                    .allowsHitTesting(showsKeys)
+                    .accessibilityHidden(!showsKeys)
+                if !showsKeys {
+                    panel
+                        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 }
-                .frame(height: KeyboardMetrics.keysHeight)
-                .transition(.opacity)
             }
+            .frame(height: KeyboardMetrics.keys)
+            // The enlarged letter of a top-row key rises over the bar.
+            .zIndex(1)
         }
-        .animation(.easeOut(duration: 0.18), value: model.panel)
-        .preferredColorScheme(theme.isDark ? .dark : .light)
+        .animation(.spring(response: 0.32, dampingFraction: 0.86), value: model.panel)
+        // The bar and keys keep their places when the iPhone itself is set to Arabic.
+        .environment(\.layoutDirection, .leftToRight)
+        .dynamicTypeSize(.large)
+    }
+
+    @ViewBuilder private var panel: some View {
+        switch model.panel {
+        case .keys: EmptyView()
+        case .inputLanguages: LanguagePanel(model: model, settings: settings, choosingInput: true)
+        case .outputLanguages: LanguagePanel(model: model, settings: settings, choosingInput: false)
+        case .tones: TonePanel(model: model, settings: settings)
+        case .emoji: EmojiPanel(model: model, material: settings.material)
+        case .reader: ReaderPanel(model: model, settings: settings)
+        }
     }
 }
 
-// MARK: - Toolbar
+// MARK: - The bar above the keys
 
-private struct ToolbarRow: View {
+/// Shows the languages while nothing is typed, and the message and its translation while something is.
+private struct MessageBar: View {
     @ObservedObject var model: KeyboardModel
     @ObservedObject var settings: LisanSettings
-    private var theme: KeyboardTheme { settings.theme }
+
+    private var isComposing: Bool { model.translating && !model.source.isEmpty }
+
+    var body: some View {
+        ZStack {
+            if let notice = model.notice {
+                Text(notice)
+                    .font(.system(size: 14, weight: .medium))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+                    .padding(.horizontal, 16)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            } else if isComposing {
+                ComposingBar(model: model, settings: settings)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else {
+                IdleBar(model: model, settings: settings)
+                    .transition(.opacity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(.easeOut(duration: 0.18), value: isComposing)
+        .animation(.easeOut(duration: 0.18), value: model.notice)
+    }
+}
+
+private struct IdleBar: View {
+    @ObservedObject var model: KeyboardModel
+    @ObservedObject var settings: LisanSettings
+    private var material: KeyMaterial { settings.material }
 
     var body: some View {
         HStack(spacing: 6) {
-            Button { model.click(); model.setTranslating(!settings.translateOn) } label: {
-                ZStack {
-                    Circle().fill(settings.translateOn ? AnyShapeStyle(theme.accentGradient) : AnyShapeStyle(theme.specialKey))
-                    Image(systemName: "character.bubble.fill")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(settings.translateOn ? Color.white : theme.keyText.opacity(0.7))
-                }
-                .frame(width: 32, height: 32)
-            }
-            .accessibilityLabel(settings.translateOn ? "Translation on" : "Translation off")
-
-            if settings.translateOn {
-                LangPill(text: settings.input.badge, flag: settings.input.flag, theme: theme,
-                         active: model.panel == .inputLanguages) {
-                    model.click()
-                    model.panel = model.panel == .inputLanguages ? .keys : .inputLanguages
-                }
-                Button { model.swapLanguages() } label: {
-                    Image(systemName: "arrow.left.arrow.right")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(theme.keyText.opacity(settings.canSwap ? 0.85 : 0.3))
-                        .frame(width: 26, height: 30)
-                }
-                .accessibilityLabel("Swap languages")
-                LangPill(text: settings.output.badge, flag: settings.output.flag, theme: theme,
-                         active: model.panel == .outputLanguages) {
-                    model.click()
-                    model.panel = model.panel == .outputLanguages ? .keys : .outputLanguages
-                }
-            } else {
-                Text("Translation off")
-                    .font(.system(size: 13, weight: .medium, design: .rounded))
-                    .foregroundStyle(theme.barText.opacity(0.6))
-            }
-
-            Spacer(minLength: 4)
-
-            if settings.translateOn {
-                Button {
-                    model.click()
-                    model.panel = model.panel == .tones ? .keys : .tones
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: settings.tone.symbol).font(.system(size: 11, weight: .semibold))
-                        Text(settings.tone.title).font(.system(size: 12, weight: .semibold, design: .rounded))
-                    }
-                    .foregroundStyle(model.panel == .tones ? Color.white : theme.keyText)
-                    .padding(.horizontal, 10).frame(height: 30)
-                    .background(Capsule().fill(model.panel == .tones ? AnyShapeStyle(theme.accentGradient) : AnyShapeStyle(theme.specialKey)))
-                }
-                .accessibilityLabel("Tone: \(settings.tone.title)")
-            }
-
-            Button { model.click(); model.readClipboard() } label: {
-                Image(systemName: "text.viewfinder")
+            Button { model.click(); model.toggleTranslating() } label: {
+                Text("Aع")
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(theme.keyText)
-                    .frame(width: 32, height: 30)
-                    .background(Capsule().fill(theme.specialKey))
+                    .frame(width: 38, height: 33)
             }
-            .accessibilityLabel("Translate copied message")
-        }
-        .padding(.horizontal, 8)
-    }
-}
+            .buttonStyle(CapStyle(colors: model.translating ? material.accent : material.modifier, selected: model.translating, depth: 2.5))
+            .disabled(!model.canTranslate)
+            .accessibilityLabel("Translation")
+            .accessibilityValue(model.translating ? "On" : "Off")
 
-private struct LangPill: View {
-    let text: String
-    let flag: String
-    let theme: KeyboardTheme
-    let active: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Text(flag).font(.system(size: 13))
-                Text(text).font(.system(size: 12, weight: .bold, design: .rounded))
-            }
-            .foregroundStyle(active ? Color.white : theme.keyText)
-            .padding(.horizontal, 9).frame(height: 30)
-            .background(Capsule().fill(active ? AnyShapeStyle(theme.accentGradient) : AnyShapeStyle(theme.specialKey)))
-        }
-    }
-}
-
-// MARK: - Composer (what you typed and its translation)
-
-private struct ComposerCard: View {
-    @ObservedObject var model: KeyboardModel
-    @ObservedObject var settings: LisanSettings
-    private var theme: KeyboardTheme { settings.theme }
-
-    var body: some View {
-        HStack(spacing: 8) {
-            if !settings.translateOn {
-                Label("Typing straight into the message", systemImage: "keyboard")
-                    .font(.system(size: 13, weight: .medium, design: .rounded))
-                    .foregroundStyle(theme.barText.opacity(0.55))
-                Spacer()
-            } else if model.source.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Type in \(settings.input.name)")
-                        .font(.system(size: 14, weight: .semibold, design: .rounded))
-                        .foregroundStyle(theme.barText.opacity(0.85))
-                    Text(model.notice ?? hintLine)
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
-                        .foregroundStyle(model.notice == nil ? theme.barText.opacity(0.5) : Color.orange)
-                        .lineLimit(1)
+            if model.translating {
+                panelKey(settings.input.native, .inputLanguages, label: "Typing in \(settings.input.name)")
+                Button { model.click(); model.swapLanguages() } label: {
+                    Image(systemName: "arrow.left.arrow.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .frame(width: 22, height: 33)
                 }
-                Spacer()
-                Image(systemName: "sparkles")
-                    .foregroundStyle(theme.accentGradient)
-                    .font(.system(size: 16, weight: .semibold))
+                .buttonStyle(.plain)
+                .opacity(settings.canSwap ? 0.8 : 0.25)
+                .accessibilityLabel("Swap languages")
+                panelKey(settings.output.native, .outputLanguages, label: "Translating into \(settings.output.name)")
+                Spacer(minLength: 0)
+                panelKey(settings.tone.title, .tones, label: "Tone: \(settings.tone.title)")
+                Button { model.click(); model.readClipboard() } label: {
+                    Image(systemName: "doc.on.clipboard")
+                        .font(.system(size: 14, weight: .medium))
+                        .frame(width: 36, height: 33)
+                }
+                .buttonStyle(CapStyle(colors: material.modifier, depth: 2.5))
+                .accessibilityLabel("Translate a copied message")
             } else {
-                VStack(alignment: .leading, spacing: 1) {
-                    if settings.showOriginal {
-                        Text(model.source)
-                            .font(.system(size: 11, weight: .medium, design: .rounded))
-                            .foregroundStyle(theme.barText.opacity(0.5))
-                            .lineLimit(1).truncationMode(.head)
-                            .environment(\.layoutDirection, settings.input.rtl ? .rightToLeft : .leftToRight)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    Group {
-                        if let notice = model.notice, model.translation.isEmpty {
-                            Text(notice).foregroundStyle(Color.orange)
-                                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        } else if model.translation.isEmpty {
-                            Text("Translating…").foregroundStyle(theme.barText.opacity(0.45))
-                                .font(.system(size: 16, weight: .semibold, design: .rounded))
-                        } else {
-                            Text(model.translation)
-                                .foregroundStyle(theme.barText)
-                                .font(.system(size: 17, weight: .semibold, design: .rounded))
-                                .opacity(model.isTranslating ? 0.65 : 1)
-                        }
-                    }
-                    .lineLimit(1).truncationMode(.head)
-                    .environment(\.layoutDirection, settings.output.rtl ? .rightToLeft : .leftToRight)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .contentShape(Rectangle())
-                .onTapGesture { model.click(); model.insertTranslation() }
-
-                if model.isTranslating {
-                    ProgressView().controlSize(.small).tint(theme.accent)
-                }
-                Button { model.click(); model.insertOriginal() } label: {
-                    Text(settings.input.badge)
-                        .font(.system(size: 10, weight: .heavy, design: .rounded))
-                        .foregroundStyle(theme.keyText.opacity(0.8))
-                        .frame(width: 30, height: 30)
-                        .background(Circle().fill(theme.specialKey))
-                }
-                .accessibilityLabel("Use my original words instead")
-                Button { model.click(); model.insertTranslation() } label: {
-                    Image(systemName: settings.insertMode == .live ? "checkmark" : "arrow.up")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 32, height: 32)
-                        .background(Circle().fill(theme.accentGradient))
-                }
-                .accessibilityLabel(settings.insertMode == .live ? "Done, start a new message" : "Insert translation")
+                Text(whyNot)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+                    .padding(.leading, 4)
+                Spacer(minLength: 0)
             }
         }
-        .padding(.horizontal, 12)
-        .frame(maxHeight: .infinity)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(theme.key.opacity(theme.isDark ? 0.55 : 0.8))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(theme.accent.opacity(model.isTranslating ? 0.55 : 0.15), lineWidth: 1))
-        )
-        .padding(.horizontal, 6).padding(.vertical, 4)
-        .animation(.easeOut(duration: 0.15), value: model.isTranslating)
+        .padding(.horizontal, 7)
     }
 
-    private var hintLine: String {
-        let engineNote: String
-        if !model.hasFullAccess, settings.engine != .onDevice {
-            engineNote = " · offline mode"
-        } else {
-            engineNote = ""
-        }
-        return "→ \(settings.output.native) · \(settings.tone.title)\(engineNote)"
-    }
-}
-
-// MARK: - Keys
-
-private struct KeysArea: View {
-    @ObservedObject var model: KeyboardModel
-    @ObservedObject var settings: LisanSettings
-    private var theme: KeyboardTheme { settings.theme }
-
-    var body: some View {
-        GeometryReader { geo in
-            let layout = model.layout
-            let rows = KeyLayouts.rows(layout: layout, layer: model.layer)
-            let units = max(KeyLayouts.unitsPerRow(layout: layout, layer: model.layer), 10)
-            let unit = (geo.size.width - 6) / units
-            let rowH = (geo.size.height - 6) / 4
-            VStack(spacing: 0) {
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    HStack(spacing: 0) {
-                        ForEach(row) { key in
-                            KeyButton(key: key, model: model, theme: theme, width: unit * key.width, height: rowH)
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .environment(\.layoutDirection, layout == .arabic && model.layer == .letters ? .rightToLeft : .leftToRight)
-                }
-                BottomRow(model: model, settings: settings, unit: unit, height: rowH)
-            }
-            .padding(.horizontal, 3)
-            .padding(.bottom, 6)
-            .overlay(alignment: .top) {
-                if let alt = model.alternates {
-                    AlternatesBar(options: alt.options, theme: theme) { model.typeAlternate($0) } dismiss: { model.alternates = nil }
-                        .padding(.top, 2)
-                }
-            }
-        }
-    }
-}
-
-private struct BottomRow: View {
-    @ObservedObject var model: KeyboardModel
-    @ObservedObject var settings: LisanSettings
-    let unit: CGFloat
-    let height: CGFloat
-    private var theme: KeyboardTheme { settings.theme }
-
-    var body: some View {
-        HStack(spacing: 0) {
-            KeyButton(key: KeyDef(.layer(model.layer == .letters ? .numbers : .letters), width: 1.3),
-                      model: model, theme: theme, width: unit * 1.3, height: height)
-            if model.needsGlobe {
-                GlobeKey(controller: model.controller, tint: UIColor(theme.keyText), background: UIColor(theme.specialKey))
-                    .frame(width: unit * 1.15 - 6, height: height - 10)
-                    .frame(width: unit * 1.15, height: height)
-            }
-            SpaceKey(model: model, settings: settings, height: height)
-            KeyButton(key: KeyDef(.char(model.layout == .arabic ? "،" : "."), width: 1, alternates: [".", ",", "!", "?", "،", "؟"],
-                                  id: "punct"),
-                      model: model, theme: theme, width: unit, height: height)
-            ReturnKey(model: model, theme: theme, width: unit * 2, height: height)
-        }
-    }
-}
-
-struct KeyButton: View {
-    let key: KeyDef
-    @ObservedObject var model: KeyboardModel
-    let theme: KeyboardTheme
-    let width: CGFloat
-    let height: CGFloat
-
-    @State private var pressed = false
-    @State private var longFired = false
-    @State private var timer: Timer?
-
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(fill)
-                .shadow(color: .black.opacity(theme.isDark ? 0.35 : 0.18), radius: 0, x: 0, y: 1)
-            label
-        }
-        .frame(width: max(width - 6, 1), height: max(height - 10, 1))
-        .overlay(alignment: .top) {
-            if pressed, let c = pressedChar, model.alternates == nil {
-                Text(display(c))
-                    .font(.system(size: 30, weight: .regular))
-                    .foregroundStyle(theme.keyText)
-                    .frame(width: max(width + 8, 46), height: 52)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(theme.key)
-                        .shadow(color: .black.opacity(0.3), radius: 4, y: 2))
-                    .offset(y: -56)
-                    .allowsHitTesting(false)
-            }
-        }
-        .frame(width: width, height: height)
-        .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { _ in if !pressed { begin() } }
-                .onEnded { _ in end() }
-        )
-        .zIndex(pressed ? 1 : 0)
-        .accessibilityElement()
-        .accessibilityLabel(accessibilityName)
-        .accessibilityAddTraits(.isKeyboardKey)
-        .accessibilityAction { model.press(key) }
+    private var whyNot: String {
+        if !model.hasFullAccess { return "To translate, allow Full Access in Settings › Apps › Lisan › Keyboards." }
+        if !model.canTranslate { return "Typing works as usual. Open the Lisan app to unlock translation." }
+        if model.fieldTakesPlainText { return "This field takes exactly what you type." }
+        return "Translation is off"
     }
 
-    private var pressedChar: String? {
-        if case .char(let c) = key.action { return c }
-        return nil
-    }
-
-    private var fill: Color {
-        if key.isSpecial {
-            if case .shift = key.action, model.shift != .off { return theme.key }
-            return pressed ? theme.key : theme.specialKey
-        }
-        return pressed ? theme.specialKey : theme.key
-    }
-
-    @ViewBuilder private var label: some View {
-        switch key.action {
-        case .char(let c):
-            Text(display(c))
-                .font(.system(size: model.layout == .arabic && model.layer == .letters ? 21 : 23, weight: .regular))
-                .foregroundStyle(theme.keyText)
-        case .shift:
-            Image(systemName: model.shift == .locked ? "capslock.fill" : (model.shift == .on ? "shift.fill" : "shift"))
-                .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(model.shift == .off ? theme.keyText : theme.accent)
-        case .delete:
-            Image(systemName: "delete.left").font(.system(size: 17, weight: .medium)).foregroundStyle(theme.keyText)
-        case .layer(let l):
-            Text(l == .letters ? lettersLabel : (l == .numbers ? "123" : "#+="))
-                .font(.system(size: 15, weight: .medium, design: .rounded))
-                .foregroundStyle(theme.keyText)
-        case .space, .returnKey, .globe:
-            EmptyView()
-        }
-    }
-
-    private var lettersLabel: String {
-        switch model.layout {
-        case .arabic: return "أب"
-        case .cyrillic: return "АБВ"
-        case .latin: return "ABC"
-        }
-    }
-
-    private func display(_ c: String) -> String {
-        guard model.layer == .letters, KeyLayouts.hasCase(model.layout) else { return c }
-        return model.shift == .off ? c : c.uppercased()
-    }
-
-    private var accessibilityName: String {
-        switch key.action {
-        case .char(let c): return display(c)
-        case .shift: return "Shift"
-        case .delete: return "Delete"
-        case .layer(let l): return l == .letters ? "Letters" : (l == .numbers ? "Numbers" : "Symbols")
-        default: return ""
-        }
-    }
-
-    private func begin() {
-        pressed = true
-        longFired = false
-        timer?.invalidate()
-        switch key.action {
-        case .delete:
-            model.press(key)
-            longFired = true
-            timer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: false) { _ in
-                timer = Timer.scheduledTimer(withTimeInterval: 0.085, repeats: true) { _ in
-                    Task { @MainActor in model.press(key) }
-                }
-            }
-        case .char:
-            guard !key.alternates.isEmpty else { return }
-            timer = Timer.scheduledTimer(withTimeInterval: 0.42, repeats: false) { _ in
-                Task { @MainActor in
-                    longFired = true
-                    pressed = false
-                    let base: String
-                    if case .char(let c) = key.action { base = display(c) } else { base = "" }
-                    var seen = Set<String>()
-                    let options = ([base] + key.alternates.map(display)).filter { seen.insert($0).inserted }
-                    model.alternates = (key: base, options: options)
-                }
-            }
-        default:
-            break
-        }
-    }
-
-    private func end() {
-        timer?.invalidate()
-        timer = nil
-        let wasPressed = pressed
-        pressed = false
-        if !longFired && wasPressed {
-            model.press(key)
-        }
-        longFired = false
-    }
-}
-
-private struct SpaceKey: View {
-    @ObservedObject var model: KeyboardModel
-    @ObservedObject var settings: LisanSettings
-    let height: CGFloat
-    @State private var pressed = false
-    @State private var lastX: CGFloat = 0
-    @State private var moved = false
-
-    var body: some View {
-        let theme = settings.theme
-        ZStack {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(pressed ? theme.specialKey : theme.key)
-                .shadow(color: .black.opacity(theme.isDark ? 0.35 : 0.18), radius: 0, x: 0, y: 1)
-            Text(label)
-                .font(.system(size: 13, weight: .medium, design: .rounded))
-                .foregroundStyle(theme.keyText.opacity(0.55))
+    private func panelKey(_ title: String, _ panel: KeyboardPanel, label: String) -> some View {
+        Button { model.click(); model.panel = model.panel == panel ? .keys : panel } label: {
+            Text(title)
+                .font(.system(size: 14, weight: .medium))
                 .lineLimit(1)
-                .padding(.horizontal, 6)
+                .minimumScaleFactor(0.75)
+                .padding(.horizontal, 9)
+                .frame(height: 33)
         }
-        .padding(.horizontal, 3).padding(.vertical, 5)
-        .frame(maxWidth: .infinity)
-        .frame(height: height)
-        .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { v in
-                    if !pressed { pressed = true; lastX = v.location.x; moved = false }
-                    let dx = v.location.x - lastX
-                    if abs(dx) > 11 {
-                        moved = true
-                        model.moveCursor(by: dx > 0 ? 1 : -1)
-                        lastX = v.location.x
+        .buttonStyle(CapStyle(colors: model.panel == panel ? material.accent : material.key, selected: model.panel == panel, depth: 2.5))
+        .accessibilityLabel(label)
+    }
+}
+
+private struct ComposingBar: View {
+    @ObservedObject var model: KeyboardModel
+    @ObservedObject var settings: LisanSettings
+    private var live: Bool { settings.insertMode == .live }
+    private var material: KeyMaterial { settings.material }
+
+    var body: some View {
+        HStack(spacing: 7) {
+            VStack(spacing: 1) {
+                // In live mode the translation is already in the message, so what you typed always shows here.
+                if settings.showOriginal || live {
+                    line(Text(model.source), rtl: settings.input.rtl, caret: true)
+                        .font(.system(size: live ? 16 : 13))
+                        .foregroundStyle(live ? .primary : .secondary)
+                }
+                line(Text(model.translation.isEmpty ? "…" : model.translation), rtl: settings.output.rtl, caret: false)
+                    .font(.system(size: live ? 13 : 17, weight: live ? .regular : .medium))
+                    .foregroundStyle(live ? .secondary : .primary)
+                    .opacity(model.isWorking ? 0.55 : 1)
+                    .contentTransition(.opacity)
+                    .animation(.easeOut(duration: 0.15), value: model.translation)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { model.click(); model.commit() }
+
+            Button { model.click(); model.insertOriginal() } label: {
+                Text(settings.input.badge)
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(width: 36, height: 33)
+            }
+            .buttonStyle(CapStyle(colors: material.modifier, depth: 2.5))
+            .accessibilityLabel("Use my original words")
+
+            Button { model.click(); model.commit() } label: {
+                ZStack {
+                    if model.isWorking {
+                        ProgressView().controlSize(.small).tint(Color(material.accent.legend))
+                    } else {
+                        Image(systemName: live ? "checkmark" : "arrow.up").font(.system(size: 15, weight: .bold))
                     }
                 }
-                .onEnded { _ in
-                    pressed = false
-                    if !moved { model.press(KeyDef(.space)) }
-                    moved = false
-                }
-        )
-        .accessibilityElement()
-        .accessibilityLabel("Space")
-        .accessibilityAddTraits(.isKeyboardKey)
-        .accessibilityAction { model.press(KeyDef(.space)) }
+                .frame(width: 42, height: 33)
+            }
+            .buttonStyle(CapStyle(colors: material.accent, depth: 2.5))
+            .accessibilityLabel(live ? "Finish this message" : "Insert the translation")
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 7)
     }
 
-    private var label: String {
-        settings.translateOn ? "\(settings.input.native)  →  \(settings.output.native)" : settings.input.native
+    private func line(_ text: Text, rtl: Bool, caret: Bool) -> some View {
+        HStack(spacing: 1.5) {
+            text.lineLimit(1).truncationMode(.head)
+            if caret { Caret(color: Color(material.accent.top)) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .environment(\.layoutDirection, rtl ? .rightToLeft : .leftToRight)
     }
 }
 
-private struct ReturnKey: View {
-    @ObservedObject var model: KeyboardModel
-    let theme: KeyboardTheme
-    let width: CGFloat
-    let height: CGFloat
-    @State private var pressed = false
+private struct Caret: View {
+    let color: Color
 
     var body: some View {
-        let title = model.controller?.returnKeyTitle ?? "return"
-        let emphasized = title != "return"
-        ZStack {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(emphasized ? AnyShapeStyle(theme.accentGradient) : AnyShapeStyle(pressed ? theme.key : theme.specialKey))
-                .shadow(color: .black.opacity(theme.isDark ? 0.35 : 0.18), radius: 0, x: 0, y: 1)
-                .opacity(pressed && emphasized ? 0.75 : 1)
-            if title == "return" {
-                Image(systemName: "return").font(.system(size: 17, weight: .medium)).foregroundStyle(theme.keyText)
-            } else {
-                Text(title).font(.system(size: 15, weight: .semibold, design: .rounded)).foregroundStyle(.white)
-            }
+        TimelineView(.periodic(from: .now, by: 0.53)) { t in
+            RoundedRectangle(cornerRadius: 1).fill(color)
+                .frame(width: 2, height: 17)
+                .opacity(Int(t.date.timeIntervalSinceReferenceDate / 0.53) % 2 == 0 ? 1 : 0)
         }
-        .frame(width: width - 6, height: height - 10)
-        .frame(width: width, height: height)
-        .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { _ in pressed = true }
-                .onEnded { _ in pressed = false; model.press(KeyDef(.returnKey)) }
-        )
-        .accessibilityElement()
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(.isKeyboardKey)
-        .accessibilityAction { model.press(KeyDef(.returnKey)) }
-    }
-}
-
-private struct AlternatesBar: View {
-    let options: [String]
-    let theme: KeyboardTheme
-    let pick: (String) -> Void
-    let dismiss: () -> Void
-
-    var body: some View {
-        HStack(spacing: 4) {
-            ForEach(options, id: \.self) { s in
-                Button { pick(s) } label: {
-                    Text(s)
-                        .font(.system(size: 24))
-                        .foregroundStyle(theme.keyText)
-                        .frame(width: 40, height: 44)
-                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(theme.key))
-                }
-            }
-            Button(action: dismiss) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(theme.keyText.opacity(0.7))
-                    .frame(width: 32, height: 44)
-            }
-        }
-        .padding(6)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(theme.specialKey)
-            .shadow(color: .black.opacity(0.35), radius: 8, y: 3))
+        .accessibilityHidden(true)
     }
 }
 
 // MARK: - Panels
 
-private struct PanelHeader: View {
-    let title: String
-    let theme: KeyboardTheme
-    let close: () -> Void
+private struct PanelTitle: View {
+    let text: String
+    @ObservedObject var model: KeyboardModel
+    let material: KeyMaterial
 
     var body: some View {
         HStack {
-            Text(title).font(.system(size: 15, weight: .bold, design: .rounded)).foregroundStyle(theme.barText)
+            Text(text).font(.system(size: 15, weight: .semibold))
             Spacer()
-            Button(action: close) {
-                Image(systemName: "keyboard.chevron.compact.down")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(theme.keyText)
-                    .frame(width: 40, height: 30)
-                    .background(Capsule().fill(theme.specialKey))
+            Button { model.click(); model.panel = .keys } label: {
+                Image(systemName: "keyboard")
+                    .font(.system(size: 15, weight: .medium))
+                    .frame(width: 46, height: 30)
             }
+            .buttonStyle(CapStyle(colors: material.modifier, depth: 2.5))
+            .accessibilityLabel("Back to the keys")
         }
-        .padding(.horizontal, 12).padding(.top, 6)
+        .padding(.leading, 12)
+        .padding(.trailing, 7)
+        .padding(.top, 2)
     }
 }
 
@@ -589,65 +253,40 @@ private struct LanguagePanel: View {
     @ObservedObject var model: KeyboardModel
     @ObservedObject var settings: LisanSettings
     let choosingInput: Bool
-    private var theme: KeyboardTheme { settings.theme }
 
     var body: some View {
+        let material = settings.material
+        let current = choosingInput ? settings.input : settings.output
         VStack(spacing: 6) {
-            PanelHeader(title: choosingInput ? "I'm typing in" : "Translate into", theme: theme) { model.panel = .keys }
+            PanelTitle(text: choosingInput ? "I'm typing in" : "Translate into", model: model, material: material)
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
-                    let recents = settings.recentLanguagePairs.filter { $0.0.canType }
-                    if !recents.isEmpty {
+                    if settings.recentLanguagePairs.count > 1 {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 6) {
-                                ForEach(Array(recents.enumerated()), id: \.offset) { _, pair in
-                                    Button {
-                                        model.click()
-                                        model.selectInput(pair.0)
-                                        model.selectOutput(pair.1)
-                                    } label: {
-                                        Text("\(pair.0.flag) \(pair.0.badge) → \(pair.1.flag) \(pair.1.badge)")
-                                            .font(.system(size: 12, weight: .semibold, design: .rounded))
-                                            .foregroundStyle(theme.keyText)
-                                            .padding(.horizontal, 10).frame(height: 28)
-                                            .background(Capsule().fill(theme.specialKey))
+                                ForEach(Array(settings.recentLanguagePairs.enumerated()), id: \.offset) { _, pair in
+                                    Button { model.click(); model.select(pair: pair) } label: {
+                                        Text("\(pair.0.badge) → \(pair.1.badge)")
+                                            .font(.system(size: 13, weight: .medium))
+                                            .padding(.horizontal, 10)
+                                            .frame(height: 28)
                                     }
+                                    .buttonStyle(CapStyle(colors: material.modifier, depth: 2, radius: 7))
+                                    .accessibilityLabel("\(pair.0.name) to \(pair.1.name)")
                                 }
                             }
-                            .padding(.horizontal, 10)
+                            .padding(.horizontal, 7)
                         }
                     }
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
-                        ForEach(choosingInput ? Languages.typeable : Languages.all) { lang in
-                            let selected = (choosingInput ? settings.inputCode : settings.outputCode) == lang.code
-                            Button {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible())], spacing: 6) {
+                        ForEach(choosingInput ? Languages.typeable : Languages.all) { language in
+                            Choice(title: language.native, detail: language.name, selected: language == current, material: material) {
                                 model.click()
-                                if choosingInput { model.selectInput(lang) } else { model.selectOutput(lang) }
-                            } label: {
-                                HStack(spacing: 8) {
-                                    Text(lang.flag).font(.system(size: 20))
-                                    VStack(alignment: .leading, spacing: 0) {
-                                        Text(lang.native).font(.system(size: 14, weight: .semibold, design: .rounded))
-                                            .foregroundStyle(selected ? Color.white : theme.keyText).lineLimit(1)
-                                        Text(lang.name).font(.system(size: 10, weight: .medium, design: .rounded))
-                                            .foregroundStyle(selected ? Color.white.opacity(0.8) : theme.keyText.opacity(0.5)).lineLimit(1)
-                                    }
-                                    Spacer(minLength: 0)
-                                    if selected { Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(.white) }
-                                }
-                                .padding(.horizontal, 10).frame(height: 44)
-                                .background(RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                    .fill(selected ? AnyShapeStyle(theme.accentGradient) : AnyShapeStyle(theme.key)))
+                                model.select(language, asInput: choosingInput)
                             }
                         }
                     }
-                    .padding(.horizontal, 10)
-                    if choosingInput {
-                        Text("Languages with their own keys are shown here. You can translate into every language on the right-hand list.")
-                            .font(.system(size: 10, weight: .medium, design: .rounded))
-                            .foregroundStyle(theme.barText.opacity(0.45))
-                            .padding(.horizontal, 14)
-                    }
+                    .padding(.horizontal, 7)
                 }
                 .padding(.bottom, 10)
             }
@@ -658,100 +297,97 @@ private struct LanguagePanel: View {
 private struct TonePanel: View {
     @ObservedObject var model: KeyboardModel
     @ObservedObject var settings: LisanSettings
-    private var theme: KeyboardTheme { settings.theme }
 
     var body: some View {
         VStack(spacing: 6) {
-            PanelHeader(title: "How should it sound?", theme: theme) { model.panel = .keys }
+            PanelTitle(text: "How it should sound", model: model, material: settings.material)
             ScrollView {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible())], spacing: 6) {
                     ForEach(Tone.allCases) { tone in
-                        let selected = settings.tone == tone
-                        Button { model.click(); model.selectTone(tone) } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: tone.symbol)
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .frame(width: 22)
-                                VStack(alignment: .leading, spacing: 0) {
-                                    Text(tone.title).font(.system(size: 14, weight: .semibold, design: .rounded))
-                                    Text(tone.subtitle).font(.system(size: 10, weight: .medium, design: .rounded))
-                                        .opacity(0.65).lineLimit(1)
-                                }
-                                Spacer(minLength: 0)
-                            }
-                            .foregroundStyle(selected ? Color.white : theme.keyText)
-                            .padding(.horizontal, 10).frame(height: 46)
-                            .background(RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .fill(selected ? AnyShapeStyle(theme.accentGradient) : AnyShapeStyle(theme.key)))
+                        Choice(title: tone.title, detail: tone.subtitle, selected: settings.tone == tone, material: settings.material) {
+                            model.click()
+                            model.select(tone)
                         }
                     }
                 }
-                .padding(.horizontal, 10).padding(.bottom, 10)
+                .padding(.horizontal, 7)
                 if settings.engine == .onDevice {
-                    Text("Tones need AI translation. Offline translation keeps a neutral tone.")
-                        .font(.system(size: 10, weight: .medium, design: .rounded))
-                        .foregroundStyle(theme.barText.opacity(0.45))
+                    Text("Tones need the AI translator. On-device translation keeps a neutral tone.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 12)
                 }
             }
         }
     }
 }
 
+private struct Choice: View {
+    let title: String
+    let detail: String
+    let selected: Bool
+    let material: KeyMaterial
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.system(size: 15, weight: .medium))
+                Text(detail).font(.system(size: 11)).opacity(0.65)
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .padding(.horizontal, 11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: 43)
+        }
+        .buttonStyle(CapStyle(colors: selected ? material.accent : material.key, selected: selected, depth: 2.5))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
 private struct ReaderPanel: View {
     @ObservedObject var model: KeyboardModel
     @ObservedObject var settings: LisanSettings
-    @State private var copied = false
-    private var theme: KeyboardTheme { settings.theme }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            PanelHeader(title: "Their message, in \(settings.input.name)", theme: theme) { model.panel = .keys }
+        VStack(spacing: 6) {
+            PanelTitle(text: "Their message, in \(settings.input.name)", model: model, material: settings.material)
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 8) {
                     Text(model.readerText)
-                        .font(.system(size: 12, weight: .medium, design: .rounded))
-                        .foregroundStyle(theme.barText.opacity(0.55))
-                        .lineLimit(3)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .environment(\.layoutDirection, settings.output.rtl ? .rightToLeft : .leftToRight)
                     if model.readerBusy {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small).tint(theme.accent)
-                            Text("Translating…").font(.system(size: 15, weight: .semibold, design: .rounded))
-                                .foregroundStyle(theme.barText.opacity(0.6))
-                        }
+                        ProgressView().frame(maxWidth: .infinity)
                     } else {
                         Text(model.readerResult)
-                            .font(.system(size: 17, weight: .semibold, design: .rounded))
-                            .foregroundStyle(theme.barText)
-                            .textSelection(.enabled)
-                            .environment(\.layoutDirection, settings.input.rtl ? .rightToLeft : .leftToRight)
+                            .font(.system(size: 18))
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            .environment(\.layoutDirection, settings.input.rtl ? .rightToLeft : .leftToRight)
+                            .transition(.opacity)
                     }
                 }
-                .padding(12)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(theme.key.opacity(0.7)))
-                .padding(.horizontal, 10)
+                .animation(.easeOut(duration: 0.2), value: model.readerBusy)
+                .padding(.horizontal, 12)
             }
-            HStack(spacing: 8) {
-                Button {
-                    model.click()
-                    if model.hasFullAccess { UIPasteboard.general.string = model.readerResult; copied = true }
-                } label: {
-                    Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 14, weight: .semibold, design: .rounded))
-                        .foregroundStyle(theme.keyText)
-                        .frame(maxWidth: .infinity).frame(height: 38)
-                        .background(Capsule().fill(theme.specialKey))
-                }
-                Button { model.click(); model.panel = .keys } label: {
-                    Label("Reply", systemImage: "arrowshape.turn.up.left.fill")
-                        .font(.system(size: 14, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity).frame(height: 38)
-                        .background(Capsule().fill(theme.accentGradient))
-                }
+            HStack(spacing: 6) {
+                wideKey("Copy", colors: settings.material.key, action: model.copyReaderResult)
+                    .disabled(model.readerBusy)
+                wideKey("Reply", colors: settings.material.accent) { model.panel = .keys }
             }
-            .padding(.horizontal, 10).padding(.bottom, 8)
+            .padding(.horizontal, 7)
+            .padding(.bottom, 6)
         }
-        .onChange(of: model.readerText) { _, _ in copied = false }
+    }
+
+    private func wideKey(_ title: String, colors: CapColors, action: @escaping () -> Void) -> some View {
+        Button { model.click(); action() } label: {
+            Text(title).font(.system(size: 15, weight: .medium)).frame(maxWidth: .infinity).frame(height: 36)
+        }
+        .buttonStyle(CapStyle(colors: colors, depth: 2.5))
     }
 }

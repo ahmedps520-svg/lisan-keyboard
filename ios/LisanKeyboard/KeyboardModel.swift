@@ -2,13 +2,12 @@ import UIKit
 import SwiftUI
 import AudioToolbox
 
-enum ShiftState { case off, on, locked }
-
 enum KeyboardPanel: Equatable {
     case keys
     case inputLanguages
     case outputLanguages
     case tones
+    case emoji
     case reader   // shows a translation of copied or selected text
 }
 
@@ -16,386 +15,445 @@ enum KeyboardPanel: Equatable {
 @MainActor
 final class KeyboardModel: ObservableObject {
     let settings: LisanSettings
-    weak var controller: KeyboardViewController?
+    let passes: PassStore
+    /// The text field being typed in.
+    var proxy: () -> UITextDocumentProxy? = { nil }
 
     // What the user typed in their own language, and its translation.
-    @Published var source = ""
-    @Published var translation = ""
-    @Published var isTranslating = false
-    @Published var notice: String?
-    @Published var engineUsed: EngineUsed?
+    @Published private(set) var source = ""
+    @Published private(set) var translation = ""
+    @Published private(set) var isWorking = false
+    @Published private(set) var notice: String?
 
-    @Published var layer: KeyLayer = .letters
-    @Published var shift: ShiftState = .on
+    @Published private(set) var layer: KeyLayer = .letters
+    @Published private(set) var shift: ShiftState = .on
     @Published var panel: KeyboardPanel = .keys
-    @Published var alternates: (key: String, options: [String])?
-    @Published var readerText = ""
-    @Published var readerResult = ""
-    @Published var readerBusy = false
+    @Published private(set) var readerText = ""
+    @Published private(set) var readerResult = ""
+    @Published private(set) var readerBusy = false
 
     @Published var hasFullAccess = false
-    @Published var needsGlobe = true
+    @Published var needsGlobe = false
+    @Published private(set) var returnTitle: String?
+    /// Email, web address and number fields want exactly what's typed.
+    @Published private(set) var fieldTakesPlainText = false
 
     /// The translation currently sitting in the text field (live mode), so it can be replaced as it improves.
     private var insertedText = ""
-    private var translateTask: Task<Void, Never>?
-    private var lastShiftTap: Date?
-    private var lastSpaceTap: Date?
-    private var feedback = UIImpactFeedbackGenerator(style: .light)
+    /// Counts messages, so an answer that arrives after its message was sent is ignored.
+    private var message = 0
+    private var translated: TranslationRequest?
+    private var pause: Task<Void, Never>?
+    private var running = false
+    private var wanted = false
+    private var noticeTimer: Task<Void, Never>?
+    private var lastShiftTap = Date.distantPast
+    private var lastSpaceTap = Date.distantPast
+    private let feedback = UIImpactFeedbackGenerator(style: .light)
 
-    init(settings: LisanSettings) {
+    init(settings: LisanSettings, passes: PassStore = .shared) {
         self.settings = settings
+        self.passes = passes
     }
 
-    var proxy: UITextDocumentProxy? { controller?.textDocumentProxy }
-    var theme: KeyboardTheme { settings.theme }
     var layout: KeyLayout { settings.input.layout ?? .latin }
-    var translating: Bool { settings.translateOn }
+    var canTranslate: Bool { hasFullAccess && passes.isUnlocked }
+    var translating: Bool { settings.translateOn && canTranslate && !fieldTakesPlainText }
+
+    var keys: KeySurfaceState {
+        KeySurfaceState(layout: layout, layer: layer, shift: shift, globe: needsGlobe, returnTitle: returnTitle,
+                        badge: layout == .arabic && settings.input.name.contains("Arabic") ? "ع" : settings.input.badge,
+                        material: settings.material, canMoveCursor: source.isEmpty)
+    }
+
+    // MARK: Appearing
+
+    func appear() {
+        settings.reload()
+        passes.reload()
+        panel = .keys
+        feedback.prepare()
+        fieldChanged()
+        // The keyboard may come back to a different field from the one the message was started in.
+        if !insertedText.isEmpty, !fieldEndsWithInserted() { startFresh() }
+        if hasFullAccess, let pass = passes.pass, pass.checkedAt.map({ $0 < .now - 3600 }) ?? true {
+            Task { await TranslationService.shared.check(pass) }
+        }
+    }
+
+    /// Adapts to the field: its return key, and whether it's for numbers or addresses.
+    func fieldChanged() {
+        guard let proxy = proxy() else { return }
+        let type = proxy.keyboardType ?? .default
+        let numbers = [.numberPad, .decimalPad, .numbersAndPunctuation, .asciiCapableNumberPad].contains(type)
+        let plain = numbers || [.emailAddress, .URL].contains(type)
+        if plain != fieldTakesPlainText {
+            fieldTakesPlainText = plain
+            layer = numbers ? .numbers : .letters
+        }
+        returnTitle = Self.title(for: proxy.returnKeyType ?? .default, layout: layout)
+        updateAutoShift()
+    }
+
+    private static func title(for type: UIReturnKeyType, layout: KeyLayout) -> String? {
+        let arabic = layout == .arabic
+        switch type {
+        case .send: return arabic ? "إرسال" : "send"
+        case .search, .google, .yahoo: return arabic ? "بحث" : "search"
+        case .go: return arabic ? "انتقال" : "go"
+        case .done: return arabic ? "تم" : "done"
+        case .next: return arabic ? "التالي" : "next"
+        case .join: return arabic ? "انضمام" : "join"
+        case .continue: return arabic ? "متابعة" : "continue"
+        default: return nil
+        }
+    }
 
     // MARK: Keys
 
-    func press(_ key: KeyDef) {
-        click()
-        alternates = nil
-        switch key.action {
-        case .char(let c): typeText(applyShift(c))
+    func press(_ action: KeyAction) {
+        switch action {
+        case .char(let c): type(keys.display(c))
         case .shift: toggleShift()
-        case .delete: deleteBackward()
+        case .delete: delete()
+        case .deleteWord: deleteWord()
         case .space: space()
-        case .returnKey: returnKey()
+        case .returnKey: commit(then: "\n")
         case .layer(let l): layer = l
+        case .emoji: panel = .emoji
         case .globe: break
         }
     }
 
-    func typeAlternate(_ s: String) {
-        click()
-        alternates = nil
-        typeText(applyShift(s))
-    }
-
-    private func applyShift(_ c: String) -> String {
-        guard layer == .letters, KeyLayouts.hasCase(layout), shift != .off else { return c }
-        return c.uppercased()
-    }
-
-    private func typeText(_ s: String) {
+    func type(_ s: String) {
         if translating {
             source += s
-            scheduleTranslation()
+            sourceChanged()
         } else {
-            proxy?.insertText(s)
+            proxy()?.insertText(s)
         }
         if shift == .on { shift = .off }
-        if layer != .letters, s == "'" || s == "\"" { layer = .letters }
+        if layer != .letters, s == "'", !fieldTakesPlainText { layer = .letters }
     }
 
-    func toggleShift() {
+    private func toggleShift() {
         let now = Date()
-        if let last = lastShiftTap, now.timeIntervalSince(last) < 0.3 {
+        if now.timeIntervalSince(lastShiftTap) < 0.3 {
             shift = .locked
         } else {
-            shift = (shift == .off) ? .on : .off
+            shift = shift == .off ? .on : .off
         }
         lastShiftTap = now
     }
 
-    func deleteBackward() {
-        if translating, !source.isEmpty {
-            source.removeLast()
-            if source.isEmpty {
-                clearInserted()
-                translation = ""
-                translateTask?.cancel()
-                isTranslating = false
-            } else {
-                scheduleTranslation()
-            }
+    func delete() {
+        if source.isEmpty {
+            proxy()?.deleteBackward()
         } else {
-            proxy?.deleteBackward()
+            source.pressDelete()
+            sourceChanged()
         }
         updateAutoShift()
     }
 
-    func space() {
+    private func deleteWord() {
+        if source.isEmpty {
+            let presses = (proxy()?.documentContextBeforeInput ?? "").lastWord.deletePresses
+            for _ in 0..<max(presses, 1) { proxy()?.deleteBackward() }
+        } else {
+            source.removeLast(source.lastWord.count)
+            sourceChanged()
+        }
+        updateAutoShift()
+    }
+
+    private func space() {
         let now = Date()
-        if settings.doubleSpacePeriod, let last = lastSpaceTap, now.timeIntervalSince(last) < 0.35, endsWithSingleSpaceAfterWord() {
-            // Double space: replace the space with ". "
-            if translating {
-                source.removeLast()
-                source += ". "
-                scheduleTranslation(immediate: true)
-            } else {
-                proxy?.deleteBackward()
-                proxy?.insertText(". ")
-            }
-            lastSpaceTap = nil
-            if KeyLayouts.hasCase(layout), settings.autoCapitalize { shift = .on }
-            return
-        }
-        lastSpaceTap = now
+        let double = settings.doubleSpacePeriod && now.timeIntervalSince(lastSpaceTap) < 0.35 && endsWithWordAndSpace
+        lastSpaceTap = double ? .distantPast : now
         if translating {
-            source += " "
-            scheduleTranslation(immediate: true)
+            if double { source.removeLast() }
+            source += double ? ". " : " "
+            sourceChanged(wordFinished: true)
         } else {
-            proxy?.insertText(" ")
+            if double { proxy()?.deleteBackward() }
+            proxy()?.insertText(double ? ". " : " ")
         }
-        if layer != .letters { layer = .letters }
+        if layer != .letters, !fieldTakesPlainText { layer = .letters }
         updateAutoShift()
     }
 
-    private func endsWithSingleSpaceAfterWord() -> Bool {
-        let text = translating ? source : (proxy?.documentContextBeforeInput ?? "")
-        guard text.hasSuffix(" "), text.count >= 2 else { return false }
-        let prev = text[text.index(text.endIndex, offsetBy: -2)]
-        return prev.isLetter || prev.isNumber
+    private var textBefore: String { translating ? source : (proxy()?.documentContextBeforeInput ?? "") }
+
+    private var endsWithWordAndSpace: Bool {
+        let end = textBefore.suffix(2)
+        guard end.count == 2, end.last == " ", let c = end.first else { return false }
+        return c.isLetter || c.isNumber
     }
 
-    func returnKey() {
-        if translating, !source.isEmpty {
-            commit(thenInsert: "\n")
-        } else {
-            proxy?.insertText("\n")
-        }
-        updateAutoShift()
-    }
-
-    /// Moves the cursor (space-bar drag) when typing straight into the field.
     func moveCursor(by offset: Int) {
-        guard !translating || source.isEmpty else { return }
-        proxy?.adjustTextPosition(byCharacterOffset: offset)
+        // Dragging right always moves right on screen, also in Arabic.
+        let before = proxy()?.documentContextBeforeInput ?? "", after = proxy()?.documentContextAfterInput ?? ""
+        let rtl = (before + after).first(where: \.isLetter)?.unicodeScalars.first.map { (0x0590..<0x0900).contains($0.value) } ?? false
+        proxy()?.adjustTextPosition(byCharacterOffset: rtl ? -offset : offset)
     }
 
     private func updateAutoShift() {
-        guard settings.autoCapitalize, KeyLayouts.hasCase(layout), shift != .locked else { return }
-        let text = translating ? source : (proxy?.documentContextBeforeInput ?? "")
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
-        if text.isEmpty || trimmed.isEmpty || trimmed.hasSuffix(".") || trimmed.hasSuffix("!") || trimmed.hasSuffix("?") || text.hasSuffix("\n") {
-            shift = .on
-        } else if shift == .on, !text.hasSuffix(" ") {
-            shift = .off
-        }
-    }
-
-    // MARK: Translation
-
-    func scheduleTranslation(immediate: Bool = false) {
-        translateTask?.cancel()
-        let text = source
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            translation = ""
-            isTranslating = false
+        guard settings.autoCapitalize, !fieldTakesPlainText, KeyLayouts.hasCase(layout), shift != .locked else {
+            if !KeyLayouts.hasCase(layout) || (fieldTakesPlainText && shift == .on) { shift = .off }
             return
         }
-        isTranslating = true
-        let req = TranslationRequest(text: text, source: settings.input, target: settings.output, tone: settings.tone)
-        let engine = settings.engine
-        let access = hasFullAccess
-        translateTask = Task { @MainActor [weak self] in
-            // Wait for a short pause in typing so we don't translate every letter.
-            try? await Task.sleep(nanoseconds: immediate ? 120_000_000 : 380_000_000)
-            if Task.isCancelled { return }
-            do {
-                let (result, used) = try await TranslationService.shared.translate(req, engine: engine, hasNetworkAccess: access)
-                if Task.isCancelled { return }
-                guard let self, self.source == text else { return }
-                self.translation = result
-                self.engineUsed = used
-                self.notice = nil
-                self.isTranslating = false
-                if self.settings.insertMode == .live { self.writeLive(result) }
-            } catch is CancellationError {
-                return
-            } catch {
-                guard let self, self.source == text else { return }
-                self.isTranslating = false
-                self.notice = (error as? LocalizedError)?.errorDescription ?? "Couldn't translate"
-            }
+        let text = textBefore, trimmed = text.trimmingCharacters(in: .whitespaces)
+        let sentenceEnded = trimmed.last.map { ".!?\n".contains($0) } ?? true
+        shift = sentenceEnded && (trimmed.isEmpty || text.last?.isWhitespace == true) ? .on : .off
+    }
+
+    // MARK: Translating while typing
+
+    private var request: TranslationRequest {
+        TranslationRequest(text: source, source: settings.input, target: settings.output, tone: settings.tone)
+    }
+
+    /// Waits for a short pause so we don't translate every letter. A finished word doesn't wait as long.
+    private func sourceChanged(wordFinished: Bool = false) {
+        pause?.cancel()
+        guard !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            clearInserted()
+            translation = ""
+            translated = nil
+            isWorking = false
+            return
+        }
+        isWorking = true
+        pause = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(wordFinished ? 100 : 320))
+            if !Task.isCancelled { self?.translateLatest() }
         }
     }
 
-    /// Replaces the translation already in the field with the newer one.
-    private func writeLive(_ text: String) {
-        guard let proxy else { return }
-        if !insertedText.isEmpty, fieldEndsWithInserted() {
-            for _ in 0..<insertedText.count { proxy.deleteBackward() }
+    /// One request at a time. If more was typed while it ran, the newest text goes next,
+    /// so the translation keeps growing while you type instead of waiting for you to stop.
+    private func translateLatest() {
+        guard !running else { wanted = true; return }
+        let asked = request, message = self.message
+        running = true
+        wanted = false
+        Task {
+            var failure: TranslationError?
+            do {
+                let result = try await TranslationService.shared.translate(asked, engine: settings.engine, hasNetworkAccess: hasFullAccess)
+                if message == self.message, !source.isEmpty {
+                    translation = result.text
+                    translated = asked
+                    if settings.insertMode == .live { writeLive(result.text) }
+                }
+            } catch {
+                failure = error as? TranslationError ?? .failed
+            }
+            running = false
+            if message == self.message, !source.isEmpty {
+                if let failure { self.failed(failure) }
+                isWorking = failure == nil && translated != request
+            }
+            if wanted, !source.isEmpty { translateLatest() }
         }
-        proxy.insertText(text)
+    }
+
+    private func failed(_ error: TranslationError) {
+        show(error.localizedDescription)
+        // Translation can't continue, so nothing typed may stay behind in the bar.
+        if error.stopsTranslating { insertOriginal() }
+    }
+
+    /// Updates the translation already in the field, touching only the part that changed.
+    private func writeLive(_ text: String) {
+        guard let proxy = proxy() else { return }
+        var kept = 0
+        if !insertedText.isEmpty, fieldEndsWithInserted() {
+            kept = zip(insertedText, text).prefix { $0 == $1 }.count
+            for _ in 0..<insertedText.dropFirst(kept).deletePresses { proxy.deleteBackward() }
+        }
+        if kept < text.count { proxy.insertText(String(text.dropFirst(kept))) }
         insertedText = text
     }
 
     private func fieldEndsWithInserted() -> Bool {
-        let before = proxy?.documentContextBeforeInput ?? ""
+        let before = proxy()?.documentContextBeforeInput ?? ""
         let n = min(before.count, insertedText.count)
-        guard n > 0 else { return false }
-        return before.suffix(n) == insertedText.suffix(n)
+        return n > 0 && before.suffix(n) == insertedText.suffix(n)
     }
 
     private func clearInserted() {
-        guard let proxy, !insertedText.isEmpty, fieldEndsWithInserted() else { insertedText = ""; return }
-        for _ in 0..<insertedText.count { proxy.deleteBackward() }
+        if !insertedText.isEmpty, fieldEndsWithInserted() {
+            for _ in 0..<insertedText.deletePresses { proxy()?.deleteBackward() }
+        }
         insertedText = ""
     }
 
-    /// Finishes the current message: makes sure its final translation is in the field, then starts fresh.
-    func commit(thenInsert extra: String = "") {
-        translateTask?.cancel()
-        let text = source
-        let finish: (String) -> Void = { [weak self] result in
-            guard let self else { return }
-            if self.settings.insertMode == .live {
-                self.writeLive(result)
-            } else {
-                self.proxy?.insertText(result)
-            }
-            if !extra.isEmpty { self.proxy?.insertText(extra) }
-            self.resetComposition()
-        }
-        if !translation.isEmpty, !isTranslating {
-            finish(translation)
+    // MARK: Finishing a message
+
+    /// Makes sure the final translation is in the field, adds `extra`, and starts a new message.
+    func commit(then extra: String = "") {
+        guard !source.isEmpty else {
+            if !extra.isEmpty { proxy()?.insertText(extra) }
+            updateAutoShift()
             return
         }
-        isTranslating = true
-        let req = TranslationRequest(text: text, source: settings.input, target: settings.output, tone: settings.tone)
-        let engine = settings.engine, access = hasFullAccess
-        translateTask = Task { @MainActor [weak self] in
-            let result = (try? await TranslationService.shared.translate(req, engine: engine, hasNetworkAccess: access))?.0
-            guard let self else { return }
-            self.isTranslating = false
+        pause?.cancel()
+        let asked = request, message = self.message
+        if translated == asked {
+            finish(translation, of: asked.text, then: extra)
+            return
+        }
+        isWorking = true
+        Task {
+            let result = try? await TranslationService.shared.translate(asked, engine: settings.engine, hasNetworkAccess: hasFullAccess)
+            guard message == self.message else { return }
             // If translation failed, keep what was typed rather than losing it.
-            finish(result ?? text)
+            finish(result?.text ?? asked.text, of: asked.text, then: extra)
         }
     }
 
-    /// Inserts the waiting translation (tap-to-insert mode), or keeps it (live mode) and starts a new message.
-    func insertTranslation() {
-        guard !source.isEmpty else { return }
-        commit()
+    private func finish(_ text: String, of original: String, then extra: String) {
+        // Anything typed while the last translation was on its way starts the next message.
+        let next = source.hasPrefix(original) ? String(source.dropFirst(original.count)) : ""
+        if settings.insertMode == .live { writeLive(text) } else { proxy()?.insertText(text) }
+        if !extra.isEmpty { proxy()?.insertText(extra) }
+        startFresh()
+        if !next.isEmpty {
+            source = next
+            sourceChanged()
+        }
     }
 
     /// Puts the original words into the field instead of the translation.
     func insertOriginal() {
         guard !source.isEmpty else { return }
-        translateTask?.cancel()
         clearInserted()
-        proxy?.insertText(source)
-        resetComposition()
+        proxy()?.insertText(source)
+        startFresh()
     }
 
-    func discard() {
-        translateTask?.cancel()
-        clearInserted()
-        resetComposition()
-    }
-
-    private func resetComposition() {
+    private func startFresh() {
+        message += 1
+        pause?.cancel()
         source = ""
         translation = ""
+        translated = nil
         insertedText = ""
-        isTranslating = false
-        notice = nil
+        isWorking = false
         updateAutoShift()
     }
 
-    /// Called when the host app changes the text by itself (for example, after you tap Send in WhatsApp).
+    /// Called when the text in the field changes, also by the app itself.
     func textDidChange() {
-        guard translating, !insertedText.isEmpty else { return }
-        let before = proxy?.documentContextBeforeInput ?? ""
-        let after = proxy?.documentContextAfterInput ?? ""
-        if before.isEmpty && after.isEmpty {
-            // The field was cleared: the message was sent. Start fresh.
-            translateTask?.cancel()
-            source = ""
-            translation = ""
-            insertedText = ""
-            isTranslating = false
-            notice = nil
-            shift = settings.autoCapitalize && KeyLayouts.hasCase(layout) ? .on : .off
+        let field = proxy()
+        if !insertedText.isEmpty, (field?.documentContextBeforeInput ?? "").isEmpty, (field?.documentContextAfterInput ?? "").isEmpty {
+            // The field was cleared: the message was sent.
+            startFresh()
         }
+        fieldChanged()
     }
 
-    func setTranslating(_ on: Bool) {
-        if !on, !source.isEmpty { commit() }
-        settings.translateOn = on
-        notice = nil
+    // MARK: Choices
+
+    func toggleTranslating() {
+        if translating { commit() }
+        settings.translateOn.toggle()
+        updateAutoShift()
     }
 
-    func selectInput(_ lang: Language) {
-        if !source.isEmpty { commit() }
-        if lang.code == settings.outputCode { settings.outputCode = settings.inputCode }
-        settings.inputCode = lang.code
-        settings.rememberPair()
-        layer = .letters
-        shift = KeyLayouts.hasCase(layout) && settings.autoCapitalize ? .on : .off
+    func select(_ language: Language, asInput: Bool) {
+        // Choosing the language you're typing in as the output swaps the two, which also changes the keys.
+        if asInput || language.code == settings.inputCode {
+            changeInput { settings.choose(language, asInput: asInput) }
+        } else {
+            settings.choose(language, asInput: false)
+            retranslate()
+        }
         panel = .keys
     }
 
-    func selectOutput(_ lang: Language) {
-        if lang.code == settings.inputCode, settings.output.canType { settings.inputCode = settings.outputCode }
-        settings.outputCode = lang.code
-        settings.rememberPair()
+    func select(pair: (Language, Language)) {
+        changeInput {
+            settings.inputCode = pair.0.code
+            settings.outputCode = pair.1.code
+            settings.rememberPair()
+        }
         panel = .keys
-        if !source.isEmpty { scheduleTranslation(immediate: true) }
     }
 
-    func selectTone(_ tone: Tone) {
+    func select(_ tone: Tone) {
         settings.tone = tone
         panel = .keys
-        if !source.isEmpty { scheduleTranslation(immediate: true) }
+        retranslate()
     }
 
     func swapLanguages() {
         guard settings.canSwap else {
-            notice = "\(settings.output.name) can be translated into, not typed here"
+            show("\(settings.output.name) can't be typed here yet")
             return
         }
+        changeInput { settings.swap() }
+    }
+
+    private func changeInput(_ change: () -> Void) {
         if !source.isEmpty { commit() }
-        settings.swap()
+        change()
         layer = .letters
-        shift = KeyLayouts.hasCase(layout) && settings.autoCapitalize ? .on : .off
-        click()
+        fieldChanged()
+    }
+
+    private func retranslate() {
+        guard !source.isEmpty else { return }
+        isWorking = true
+        translateLatest()
     }
 
     // MARK: Reading what someone sent you
 
-    /// Translates copied text (or the text already in the field) into your own language.
+    /// Translates copied or selected text into your own language.
     func readClipboard() {
-        guard hasFullAccess else {
-            notice = "Turn on Full Access to translate copied text"
+        let text = (proxy()?.selectedText ?? UIPasteboard.general.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            show("Copy their message first, then tap this again")
             return
         }
-        let text = UIPasteboard.general.string ?? ""
-        readIncoming(text.isEmpty ? (proxy?.selectedText ?? "") : text)
-    }
-
-    func readIncoming(_ text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            notice = "Copy a message first, then tap Read"
-            return
-        }
-        readerText = trimmed
+        readerText = text
         readerResult = ""
         readerBusy = true
         panel = .reader
-        // Reverse direction: from their language into yours.
-        let req = TranslationRequest(text: String(trimmed.prefix(2000)), source: settings.output, target: settings.input, tone: .natural)
-        let engine = settings.engine, access = hasFullAccess
-        Task { @MainActor [weak self] in
-            var result = ""
-            do { result = try await TranslationService.shared.translate(req, engine: engine, hasNetworkAccess: access).0 }
-            catch { result = (error as? LocalizedError)?.errorDescription ?? "Couldn't translate" }
-            self?.readerResult = result
-            self?.readerBusy = false
+        let req = TranslationRequest(text: String(text.prefix(2000)), source: settings.output, target: settings.input, tone: .natural)
+        Task {
+            do {
+                readerResult = try await TranslationService.shared.translate(req, engine: settings.engine, hasNetworkAccess: hasFullAccess).text
+            } catch {
+                readerResult = error.localizedDescription
+            }
+            readerBusy = false
         }
+    }
+
+    func copyReaderResult() {
+        UIPasteboard.general.string = readerResult
+        show("Copied")
+        panel = .keys
     }
 
     // MARK: Feedback
 
-    func click() {
-        if settings.haptics, hasFullAccess { feedback.impactOccurred(intensity: 0.6) }
-        if settings.keySound, hasFullAccess { AudioServicesPlaySystemSound(1104) }
+    func show(_ text: String) {
+        notice = text
+        noticeTimer?.cancel()
+        noticeTimer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3.5))
+            if !Task.isCancelled { self?.notice = nil }
+        }
     }
 
-    func prepareFeedback() { feedback.prepare() }
+    func click() {
+        guard hasFullAccess else { return }
+        if settings.haptics { feedback.impactOccurred(intensity: 0.65); feedback.prepare() }
+        if settings.keySound { AudioServicesPlaySystemSound(1104) }
+    }
 }

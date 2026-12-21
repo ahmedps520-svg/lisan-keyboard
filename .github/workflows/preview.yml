@@ -1,0 +1,78 @@
+# Tests the keyboard in the iOS simulator and takes a picture of every screen. Uploads nothing to Apple.
+name: iOS preview
+
+on:
+  workflow_dispatch:
+  push:
+    branches-ignore: [ main ]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/preview.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pick the newest Xcode and an iPhone
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -n 1)
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+          brew install xcodegen
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, re, sys
+          best = None
+          for runtime, devices in json.load(sys.stdin)["devices"].items():
+              if "iOS" not in runtime: continue
+              version = tuple(map(int, re.findall(r"\d+", runtime.split("iOS")[-1])))
+              for d in devices:
+                  m = re.fullmatch(r"iPhone (\d+) Pro", d["name"])
+                  if m and (best is None or (version, int(m[1])) > best[0]): best = ((version, int(m[1])), d["udid"], d["name"])
+          print(best[1]); print(best, file=sys.stderr)')
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          mkdir -p shots
+          echo "SHOTS=$PWD/shots" >> "$GITHUB_ENV"
+          (xcrun simctl boot "$UDID" && xcrun simctl bootstatus "$UDID" -b) > boot.log 2>&1 &
+
+      - name: Build and test
+        run: |
+          cd ios && xcodegen generate
+          set +e
+          TEST_RUNNER_SHOTS="$SHOTS" xcodebuild test -project Lisan.xcodeproj -scheme Lisan -configuration Debug \
+            -destination "id=$UDID" -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/test.log" 2>&1
+          STATUS=$?
+          grep -E "error:|\.swift:[0-9]+:[0-9]+: warning:|Test Case .*(passed|failed)|TEST (SUCCEEDED|FAILED)|BUILD FAILED" "$RUNNER_TEMP/test.log" | sed 's|/Users/runner/work/[^ ]*/ios/||' | sort -u | head -n 150
+          [ $STATUS -eq 0 ] || tail -n 30 "$RUNNER_TEMP/test.log"
+          exit $STATUS
+
+      - name: Photograph the app
+        if: success() || failure()
+        run: |
+          APP="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Lisan.app"
+          [ -d "$APP" ] || exit 0
+          xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
+          xcrun simctl install "$UDID" "$APP"
+          for LOOK in light dark; do
+            xcrun simctl ui "$UDID" appearance $LOOK
+            for SCREEN in welcome deck locked paywall settings setup input; do
+              xcrun simctl launch --terminate-running-process "$UDID" site.mamar.lisan -demo $SCREEN > /dev/null
+              sleep 4
+              xcrun simctl io "$UDID" screenshot "$SHOTS/app-$SCREEN-$LOOK.png" 2> /dev/null
+            done
+          done
+
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: shots
+          path: shots

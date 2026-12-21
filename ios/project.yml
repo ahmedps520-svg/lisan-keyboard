@@ -26,7 +26,8 @@ targets:
       path: Lisan/Lisan.entitlements
       properties:
         com.apple.security.application-groups: [group.site.mamar.lisan]
-    scheme: {}
+    scheme:
+      testTargets: [LisanTests]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: site.mamar.lisan
@@ -46,7 +47,7 @@ targets:
         CFBundleDevelopmentRegion: en
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        CFBundleLocalizations: [en, ar]
+        CFBundleLocalizations: [en]
         LSRequiresIPhoneOS: true
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen:
@@ -54,7 +55,6 @@ targets:
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        UIUserInterfaceStyle: Dark
         LisanProxyURL: $(LISAN_PROXY_URL)
         LisanClientKey: $(LISAN_CLIENT_KEY)
   LisanKeyboard:
@@ -94,3 +94,18 @@ targets:
             PrefersRightToLeft: false
             PrimaryLanguage: mul
             RequestsOpenAccess: true
+  # Checks the keyboard's behaviour and draws every keyboard screen for review (preview.yml).
+  LisanTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+      - path: LisanKeyboard
+        excludes: ["*.plist", "*.entitlements"]
+      - path: Shared
+    dependencies:
+      - target: Lisan
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: site.mamar.lisan.tests
+        GENERATE_INFOPLIST_FILE: YES
