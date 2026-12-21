@@ -57,13 +57,16 @@ final class RealKeyboardTests: XCTestCase {
     func test4WorksInMessages() throws {
         let messages = XCUIApplication(bundleIdentifier: "com.apple.MobileSMS")
         messages.launch()
+        let hello = messages.buttons["Continue"].firstMatch
+        if hello.waitForExistence(timeout: 5) { hello.tap() }
         let chat = messages.cells.firstMatch
         try require(chat, "a conversation", in: messages)
-        chat.tap()
+        try shoot("messages-list")
+        chat.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let field = messages.textFields["messageBodyField"].firstMatch
         try require(field, "the message box", in: messages)
         field.tap()
-        try require(key("Space", in: messages), "Lisan in Messages", in: messages)
+        try switchToLisan(in: messages)
         type("Are we still on for tonight", in: messages)
         tap("Numbers", in: messages)
         tap("?", in: messages)
@@ -77,8 +80,15 @@ final class RealKeyboardTests: XCTestCase {
         let field = app.descendants(matching: .any)["practice"].firstMatch
         try require(field, "the practice field", in: app)
         field.tap()
-        try require(key("Space", in: app), "Lisan's keyboard", in: app)
+        try switchToLisan(in: app)
         return field
+    }
+
+    /// iOS goes back to Apple's keyboard after Full Access changes; the globe brings Lisan up. Apple's space bar is called "space", ours "Space".
+    private func switchToLisan(in place: XCUIApplication) throws {
+        let space = key("Space", in: place), globe = place.buttons["Next keyboard"].firstMatch
+        for _ in 0..<3 where !space.waitForExistence(timeout: 6) && globe.exists { globe.tap() }
+        try require(space, "Lisan's keyboard", in: place)
     }
 
     private func key(_ label: String, in place: XCUIApplication) -> XCUIElement {
