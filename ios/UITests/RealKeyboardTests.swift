@@ -73,6 +73,7 @@ final class RealKeyboardTests: XCTestCase {
         tap("Numbers", in: messages)
         tap("?", in: messages)
         expect(field, "لسا موعدنا الليلة؟")
+        tap("Letters", in: messages)
         try shoot("messages")
         XCUIDevice.shared.orientation = .landscapeLeft
         sleep(2)

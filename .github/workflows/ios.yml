@@ -108,6 +108,15 @@ jobs:
             echo "Add the App Store Connect secrets (see README) to sign and upload to TestFlight." >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      - name: Does the server recognise this app?
+        if: steps.apple.outputs.ready == 'true'
+        run: |
+          # The right key with a made-up purchase must be refused for the purchase (402), not for the key (404).
+          URL="${LISAN_PROXY_URL:-$(sed -n 's/.*LISAN_PROXY_URL: "\(.*\)".*/\1/p' ios/project.yml)}"
+          CODE=$(curl -s -m 20 -o /dev/null -w '%{http_code}' -H "X-Lisan-Key: $LISAN_CLIENT_KEY" -H 'Content-Type: application/json' -d '{"pass":"x"}' "$URL/pass")
+          echo "Server answered $CODE"
+          [ "$CODE" = 402 ] || { echo "::error::The translation server doesn't accept this app's key, or is an old version. Deploy worker/ first."; exit 1; }
+
       - name: Prepare App Store Connect (bundle IDs, app record)
         if: steps.apple.outputs.ready == 'true'
         run: |
